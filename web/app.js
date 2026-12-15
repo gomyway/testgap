@@ -227,10 +227,12 @@ function renderRecording(recording) {
     container.appendChild(list);
   }
 
-  if (recording.model) {
-    container.appendChild(
-      element("p", "muted", `Model reported by the provider: ${recording.model}`),
-    );
+  if (recording.model || recording.source !== "live") {
+    const label =
+      recording.source === "live" && recording.model
+        ? `Model reported by the provider: ${recording.model}`
+        : `Model configured (not called): ${recording.model || "none"}`;
+    container.appendChild(element("p", "muted", label));
   }
 
   if (recording.runLog) {

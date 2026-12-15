@@ -1,5 +1,8 @@
 # TestGap
 
+TestGap is for reviewers and maintainers of TypeScript repos who want tests for
+a pull request diff.
+
 **Who this is for:** developers and reviewers of TypeScript pull requests.
 
 **The problem:** a pull request changes functions and merges without any test
