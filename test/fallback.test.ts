@@ -4,9 +4,11 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import {
   CANONICAL_RECORDING_URL,
+  DEFAULT_REPLAY_PR,
   canonicalBannerText,
   classifyRunResponse,
   fallbackReason,
+  recordingModelLabel,
 } from "../web/fallback.js";
 
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -127,5 +129,67 @@ describe("canonical fallback", () => {
     expect(rejectedBanner).toContain("not a live call");
     expect(rejectedBanner).toContain("provider-reported model glm-5p3");
     expect(rejectedBanner).toContain("key rejected");
+  });
+});
+
+describe("recordingModelLabel", () => {
+  it("never uses provider wording for a mocked recording", () => {
+    const mocked = JSON.parse(
+      readFileSync(join(repoRoot, "web/recordings/pr-2.json"), "utf8"),
+    ) as { source: string; model: string; runLog: { model: string } };
+
+    const label = recordingModelLabel(mocked);
+
+    expect(label.kind).toBe("mocked");
+    expect(label.text).toContain("Mocked run");
+    expect(label.text).toContain("no model call");
+    expect(label.text.toLowerCase()).not.toContain("provider");
+    expect(label.text).not.toContain("reported by");
+  });
+
+  it("uses provider wording only for the live recording's run log", () => {
+    const live = loadCanonical();
+
+    const label = recordingModelLabel(live);
+
+    expect(label.kind).toBe("provider");
+    expect(label.text).toBe("Model reported by the provider: glm-5p3");
+  });
+
+  it("does not claim a provider report when a live recording has no run-log model", () => {
+    const label = recordingModelLabel({
+      source: "live",
+      model: "accounts/fireworks/models/example",
+      runLog: {},
+    });
+
+    expect(label.kind).toBe("configured");
+    expect(label.text.toLowerCase()).not.toContain("provider");
+  });
+});
+
+describe("default replay", () => {
+  it("is the canonical LIVE ky PR 867 recording", () => {
+    const recording = loadCanonical();
+
+    expect(DEFAULT_REPLAY_PR).toBe(867);
+    expect(CANONICAL_RECORDING_URL).toBe("./recordings/pr-867.json");
+    expect(recording.source).toBe("live");
+    expect(recording.runLog.model).toBe("glm-5p3");
+  });
+
+  it("has the 867 option checked by default in the page", () => {
+    const html = readFileSync(join(repoRoot, "web/index.html"), "utf8");
+    const checked = /<input[^>]*name="demo"[^>]*value="([0-9]+)"[^>]*checked/.exec(
+      html,
+    );
+
+    expect(checked?.[1]).toBe("867");
+  });
+
+  it("keeps recorded mode as the default page configuration", () => {
+    const config = readFileSync(join(repoRoot, "web/config.js"), "utf8");
+
+    expect(config).toContain('mode: "recorded"');
   });
 });

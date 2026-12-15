@@ -14,9 +14,11 @@
 
 import {
   CANONICAL_RECORDING_URL,
+  DEFAULT_REPLAY_PR,
   canonicalBannerText,
   classifyRunResponse,
   fallbackReason,
+  recordingModelLabel,
 } from "./fallback.js";
 
 const DEMO_REPO = "gomyway/testgap-demo";
@@ -234,13 +236,8 @@ function renderRecording(recording) {
     container.appendChild(list);
   }
 
-  if (recording.model || recording.source !== "live") {
-    const label =
-      recording.source === "live" && recording.model
-        ? `Model reported by the provider: ${recording.model}`
-        : `Model configured (not called): ${recording.model || "none"}`;
-    container.appendChild(element("p", "muted", label));
-  }
+  const modelLabel = recordingModelLabel(recording);
+  container.appendChild(element("p", "muted", modelLabel.text));
 
   if (recording.runLog) {
     container.appendChild(
@@ -471,5 +468,11 @@ form.addEventListener("submit", (event) => {
     return;
   }
   const selected = form.querySelector('input[name="demo"]:checked');
-  runDemo(selected === null ? 1 : Number(selected.value));
+  runDemo(selected === null ? DEFAULT_REPLAY_PR : Number(selected.value));
 });
+
+// Default replay: with no mode chosen, show the canonical LIVE ky PR 867
+// recording under its recorded-run banner.
+if (MODE !== "live") {
+  playRecording(DEFAULT_REPLAY_PR);
+}

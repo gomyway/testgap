@@ -7,6 +7,45 @@
 
 export const CANONICAL_RECORDING_URL = "./recordings/pr-867.json";
 
+/** Demo pull request played when no mode or recording is chosen. */
+export const DEFAULT_REPLAY_PR = 867;
+
+/**
+ * How a recording describes its model.
+ *
+ * The provider wording appears only for a live recording whose run log records
+ * a real provider response. Mocked runs say plainly that they are mocked and
+ * that no model call was made.
+ */
+export function recordingModelLabel(recording) {
+  const runLog = recording.runLog || {};
+  const providerReported =
+    recording.source === "live" &&
+    typeof runLog.model === "string" &&
+    runLog.model.length > 0;
+  if (providerReported) {
+    return {
+      kind: "provider",
+      text: `Model reported by the provider: ${runLog.model}`,
+    };
+  }
+  if (recording.source === "mocked") {
+    const configured = recording.model || runLog.model;
+    return {
+      kind: "mocked",
+      text:
+        configured !== undefined && configured !== null && configured !== ""
+          ? `Mocked run — no model call was made (configured model ${configured}, not called)`
+          : "Mocked run — no model call was made",
+    };
+  }
+  const configured = recording.model || runLog.model;
+  return {
+    kind: "configured",
+    text: `Model configured (not called): ${configured || "none"}`,
+  };
+}
+
 /** Why the canonical recording is playing, or null when the live path is fine. */
 export function fallbackReason({ keyPresent, status, providerAuthError }) {
   if (keyPresent === false) {

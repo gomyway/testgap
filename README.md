@@ -1,9 +1,12 @@
 # TestGap
 
-TestGap is for reviewers and maintainers of TypeScript repos who want tests for
-a pull request diff.
+**Who this is for:** developers and reviewers who merge pull requests and want
+to know which changed functions lack tests. TestGap finds the TypeScript
+functions a pull request changed but left untested, writes Vitest tests for
+them with Fireworks open-weight models, and keeps only the tests that pass on
+the pull request head and fail on a mutated copy.
 
-**Who this is for:** developers and reviewers of TypeScript pull requests.
+**Live demo:** [https://testgap-3u7.pages.dev](https://testgap-3u7.pages.dev)
 
 **The problem:** a pull request changes functions and merges without any test
 that would notice if that behaviour broke. Coverage says the lines ran;
@@ -181,7 +184,11 @@ and the demo page's recordings carry theirs.
 
 ## Live demo
 
-Live demo: https://testgap-3u7.pages.dev
+Live demo: [https://testgap-3u7.pages.dev](https://testgap-3u7.pages.dev)
+
+By default the page replays the canonical LIVE run (ky PR 867) under its
+recorded-run banner; the demo PR 1–3 recordings stay available and labelled
+mocked.
 
 The demo page picks a demo pull request or analyses a pasted public pull
 request URL. When no model key is live it falls back to a labelled recording:
