@@ -16,3 +16,8 @@ TestGap run on this input (mocked responder, labelled mocked):
 
 The pipeline itself handled the input: the diff parsed, the class method was
 found, the failure was reported and counted.
+
+Run log line for the recorded run above:
+
+```json
+{"time":"2026-12-15T15:19:06.837Z","model":"mocked","tokens":0,"functionsMapped":1,"testsGenerated":0,"passingOnHead":0,"mutationScore":null,"droppedTests":0}```

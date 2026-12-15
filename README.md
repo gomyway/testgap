@@ -64,6 +64,26 @@ ends in `(mocked)` and it reports verified tests. The fixture is trusted
 in-repo content; when no isolation sandbox is available the demo runs it
 directly, while every normal run fails closed instead.
 
+## Model settings
+
+- The runtime model id is pinned in one place, `src/config.ts`, and recorded
+  in `docs/runtime-model.md` (which id the runtime accepted and what the
+  response reported, per probe date). Override it for a run with the
+  `TESTGAP_MODEL` environment variable.
+- No credential lives in the repository: real model runs read the key from the
+  environment only.
+- The coding agent itself ran through Fireworks Nexus on the Nexus Auto route;
+  the application's own model id is the pinned default above.
+
+## Run log
+
+Every run prints one JSON line summarising its model work and outcome — time,
+the model id the responses named, tokens, functions mapped, tests generated,
+tests passing on head, mutation score, dropped tests. See `docs/run-log.md`.
+Set the `TESTGAP_RUN_LOG` environment variable to a path and TestGap appends
+each run's line there; the GitHub Action also writes it into the job summary,
+and the demo page's recordings carry theirs.
+
 ## Live demo
 
 Live demo: https://testgap-3u7.pages.dev

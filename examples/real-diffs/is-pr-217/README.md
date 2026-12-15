@@ -14,3 +14,8 @@ TestGap run on this input (mocked responder, labelled mocked):
   callability, which no mutant changes; a real behavioural test would be
   checked against the same single mutant
 - stages that failed: none
+
+Run log line for the recorded run above:
+
+```json
+{"time":"2026-12-15T15:18:32.508Z","model":"scripted-mock","tokens":0,"functionsMapped":1,"testsGenerated":1,"passingOnHead":1,"mutationScore":0,"droppedTests":1}```

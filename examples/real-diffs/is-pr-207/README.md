@@ -14,3 +14,8 @@ TestGap run on this input (mocked responder, labelled mocked):
 - verified by mutation: 0, dropped: 1 — the function can only throw, so the
   mutant generator has no site to mutate
 - stages that failed: none
+
+Run log line for the recorded run above:
+
+```json
+{"time":"2026-12-15T15:18:48.500Z","model":"scripted-mock","tokens":0,"functionsMapped":1,"testsGenerated":1,"passingOnHead":1,"mutationScore":null,"droppedTests":1}```
