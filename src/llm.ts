@@ -37,6 +37,11 @@ export interface ChatOptions {
   readonly model?: string;
   readonly maxTokens?: number;
   readonly temperature?: number;
+  /**
+   * Key override for mocked runs and tests. The CLI leaves this unset, so
+   * real requests always read the key from the environment.
+   */
+  readonly apiKey?: string;
   /** Overrides the HTTP client; used by tests and by mocked runs. */
   readonly fetchImpl?: typeof fetch;
   /** Overrides the API base URL; used by tests and by mocked runs. */
@@ -116,7 +121,7 @@ function readUsage(response: ChatCompletionResponse): LlmUsage {
  * permanently, or when every retry is exhausted.
  */
 export async function chatComplete(options: ChatOptions): Promise<LlmResult> {
-  const apiKey = process.env["FIREWORKS_API_KEY"];
+  const apiKey = options.apiKey ?? process.env["FIREWORKS_API_KEY"];
   if (apiKey === undefined || apiKey.length === 0) {
     throw new LlmError("FIREWORKS_API_KEY not set", null);
   }

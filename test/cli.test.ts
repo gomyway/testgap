@@ -106,6 +106,47 @@ function makeProject(testContent: string): {
 const stdout = (): string => stdoutChunks.join("");
 const stderr = (): string => stderrChunks.join("");
 
+describe("cli entry", () => {
+  it("prints help and exits 0", async () => {
+    const code = await main(["--help"]);
+
+    expect(code).toBe(0);
+    expect(stdout()).toContain("usage: testgap");
+    expect(stdout()).toContain("--base <ref>");
+  });
+
+  it(
+    "runs mocked without any API key",
+    async () => {
+      delete process.env["FIREWORKS_API_KEY"];
+      const passing = [
+        'import { expect, it } from "vitest";',
+        'import { add } from "../src/math.js";',
+        "",
+        'it("adds", () => {',
+        "  expect(add(1, 2)).toBe(3);",
+        "});",
+        "",
+      ].join("\n");
+      const { root, diffPath, mockPath } = makeProject(passing);
+
+      const code = await main([
+        "run",
+        "--diff",
+        diffPath,
+        "--root",
+        root,
+        "--mock",
+        mockPath,
+      ]);
+
+      expect(code).toBe(0);
+      expect(stdout()).toContain("1 verified");
+    },
+    120_000,
+  );
+});
+
 describe("cli run", () => {
   it(
     "leaves the analysed tree byte-for-byte unchanged",

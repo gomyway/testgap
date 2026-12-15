@@ -25,15 +25,12 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, relative, sep } from "node:path";
-import { fileURLToPath } from "node:url";
+import { modulesDirectory, vitestBin } from "./deps.js";
 import type { ChangedFunction } from "./functions.js";
 import { mutateFunction, type Mutant } from "./mutate.js";
 
 /** Default wall-clock limit for one Vitest run. */
 export const DEFAULT_TIMEOUT_MS = 120_000;
-
-/** Root of this tool's package, used to locate its own Vitest install. */
-const TOOL_ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 const EXCLUDED_DIRECTORIES = new Set([
   "node_modules",
@@ -178,9 +175,9 @@ export function parseReport(
  * without touching the original tree.
  */
 export function createWorkspace(root: string): string {
-  const modules = join(TOOL_ROOT, "node_modules");
+  const modules = modulesDirectory();
   if (!existsSync(modules)) {
-    throw new Error("vitest is not installed in the tool's node_modules");
+    throw new Error("vitest is not installed for this package");
   }
   const workspace = mkdtempSync(join(tmpdir(), "testgap-run-"));
   cpSync(root, workspace, {
@@ -209,9 +206,9 @@ export function runInWorkspace(
   options: RunOptions = {},
 ): RunReport {
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const bin = join(TOOL_ROOT, "node_modules", "vitest", "vitest.mjs");
+  const bin = vitestBin();
   if (!existsSync(bin)) {
-    throw new Error("vitest is not installed in the tool's node_modules");
+    throw new Error("vitest is not installed for this package");
   }
 
   const reportFile = "vitest-report.json";

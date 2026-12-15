@@ -4,13 +4,14 @@ TestGap finds the TypeScript functions a pull request changed but left
 untested, writes Vitest tests for them with Fireworks open-weight models, and
 keeps only the tests that pass on the PR head and fail on a mutated copy.
 
-Status: early scaffold. The repository currently ships the project skeleton and
-a small library module that later work items grow into the full pipeline.
+Status: working CLI. The package builds to `dist/cli.js`, runs on git refs and
+ships as an npm tarball.
 
 ## Requirements
 
 - Node.js 22 or newer
 - npm 10 or newer
+- `git` (for the `--base`/`--head` mode)
 
 ## Getting started
 
@@ -22,11 +23,28 @@ npm run build
 npm test
 ```
 
-`npm test` runs the Vitest suite and should report one passing test. `npm run
-build` type-checks and emits JavaScript to `dist/`. `npm run lint` type-checks
-without emitting.
+`npm run build` bundles the CLI to `dist/cli.js`. `npm test` runs the Vitest
+suite. `npm run lint` type-checks without emitting.
 
 ## Usage
+
+From a checkout of a repository:
+
+```sh
+# diff origin/main...HEAD and run the whole pipeline
+npx testgap run --base origin/main --head HEAD
+
+# limit how many functions are analysed
+npx testgap run --base origin/main --max-functions 5
+
+# render a Markdown report, or JSON, instead of the line output
+npx testgap run --base origin/main --format md --out report.md
+
+# help
+npx testgap --help
+```
+
+With a saved unified diff instead of git refs:
 
 ```sh
 # list the exported functions a diff touches, as JSON
@@ -39,18 +57,31 @@ npx tsx src/cli.ts analyze --diff fixtures/basic/pr.diff --root fixtures/basic/h
 npx tsx src/cli.ts ping
 
 # same, answered from a canned response instead of the network
-FIREWORKS_API_KEY=placeholder npx tsx src/cli.ts ping --mock fixtures/mock/ping-response.json
+npx tsx src/cli.ts ping --mock fixtures/mock/ping-response.json
 
 # write a Vitest file for each untested changed function
-FIREWORKS_API_KEY=placeholder npx tsx src/cli.ts generate \
+npx tsx src/cli.ts generate \
   --diff fixtures/basic/pr.diff --root fixtures/basic/head \
   --mock fixtures/mock/generate-responses.json
 
 # generate, then run the generated tests on the head tree
-FIREWORKS_API_KEY=placeholder npx tsx src/cli.ts run \
+npx tsx src/cli.ts run \
   --diff fixtures/basic/pr.diff --root fixtures/basic/head \
   --mock fixtures/mock/generate-responses.json --no-mutate
 ```
+
+## Demo and packaging
+
+`npm run demo` builds a throwaway two-commit repository from
+`fixtures/basic/base` and `fixtures/basic/head` with
+`scripts/fixture-repo.sh`, then runs `testgap run --base HEAD~1` on it with
+canned model responses, so it needs no key and no network. The script refuses
+a destination that is not empty, so the demo is repeatable.
+
+`npm pack` produces an installable tarball. The declared dependencies
+(`typescript`, `vitest`) are resolved through Node's own resolver, so the
+installed package works with hoisted `node_modules`, and the `testgap` binary
+works through the npm bin symlink.
 
 `generate` writes one `<function>.testgap.test.ts` per untested function under
 `.testgap/` inside the analysed root, type-checks each file with `tsc --noEmit`

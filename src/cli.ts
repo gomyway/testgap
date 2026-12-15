@@ -1,28 +1,30 @@
-#!/usr/bin/env node
 /**
  * Command-line entry point.
  *
- *   tsx src/cli.ts functions --diff <file> --root <dir>
- *   tsx src/cli.ts analyze   --diff <file> --root <dir>
- *   tsx src/cli.ts generate  --diff <file> --root <dir> [--mock <responses.json>]
- *   tsx src/cli.ts run       --diff <file> --root <dir> [--no-mutate]
- *   tsx src/cli.ts ping      [--mock <response.json>] [--model <id>]
+ *   testgap run --base origin/main --head HEAD [--max-functions <n>]
+ *   testgap run --diff <file> --root <dir>
+ *   testgap functions|analyze --diff <file> --root <dir>
+ *   testgap generate --diff <file> --root <dir> [--mock <responses.json>]
+ *   testgap ping [--mock <response.json>] [--model <id>]
  *
- * `functions` prints the changed functions as JSON; `analyze` prints a
- * one-line summary of how many changed functions no test exercises; `ping`
- * sends one tiny completion to Fireworks and prints the model, token count and
- * duration it received.
- *
- * `--mock <file>` answers the request from a canned chat-completion JSON file
- * instead of the network, and labels the output as mocked.
+ * `run` diffs `base...head` (default `origin/main...HEAD`), analyses the head
+ * tree, generates Vitest tests for the changed-but-untested functions, runs
+ * them on head and keeps only the ones that catch a mutant. `--mock <file>`
+ * answers model requests from a canned JSON file instead of the network and
+ * labels the output as mocked.
  */
 
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { parseUnifiedDiff } from "./diff.js";
 import { changedFunctions } from "./functions.js";
 import { generateTests, type GenerateChat } from "./generate.js";
+import {
+  gitDiff,
+  materializeRef,
+  removeMaterialized,
+} from "./git.js";
 import { chatComplete, hasApiKey, LlmError } from "./llm.js";
 import type { ChatOptions } from "./llm.js";
 import { modelId } from "./llm.js";
@@ -46,6 +48,9 @@ import { analyzeUsage } from "./untested.js";
 interface Options {
   readonly diff: string | null;
   readonly root: string;
+  readonly base: string | null;
+  readonly head: string | null;
+  readonly maxFunctions: number | null;
   readonly mock: string | null;
   readonly baseUrl: string | null;
   readonly model: string | null;
@@ -55,9 +60,34 @@ interface Options {
 }
 
 const USAGE =
-  "usage: cli <functions|analyze|generate|run|ping> [--diff <file>] " +
-  "[--root <dir>] [--mock <response.json>] [--base-url <url>] " +
-  "[--model <id>] [--no-mutate] [--format md|json] [--out <path>]";
+  "usage: testgap <functions|analyze|generate|run|ping> [options]";
+
+const HELP = `${USAGE}
+
+Commands:
+  run         diff base...head, generate tests for changed-but-untested
+              functions, run them on head and keep only bug-catching tests
+  generate    write a Vitest file per changed-but-untested function
+  analyze     print how many changed functions are untested
+  functions   print the changed functions as JSON
+  ping        send one tiny completion and print model, tokens, duration
+
+Options:
+  --base <ref>          base of the diff (default origin/main; run only)
+  --head <ref>          head of the diff (default HEAD; run only)
+  --max-functions <n>   analyse at most n untested functions
+  --diff <file>         use a saved unified diff instead of git
+  --root <dir>          repository directory (default .)
+  --mock <file>         answer model requests from a canned JSON file
+  --format <md|json>    render a report instead of the line output (run)
+  --out <path>          write the report to a file (requires --format)
+  --model <id>          model id override
+  --base-url <url>      API base URL override
+  --no-mutate           skip the mutation stage (run)
+  --help                show this help
+
+Model requests go to the OpenAI-compatible Fireworks chat completions API.
+The key is read only from FIREWORKS_API_KEY.`;
 
 function parseArgs(argv: readonly string[]): {
   command: string;
@@ -69,6 +99,9 @@ function parseArgs(argv: readonly string[]): {
   }
   let diff: string | null = null;
   let root = ".";
+  let base: string | null = null;
+  let head: string | null = null;
+  let maxFunctions: number | null = null;
   let mock: string | null = null;
   let baseUrl: string | null = null;
   let model: string | null = null;
@@ -91,6 +124,19 @@ function parseArgs(argv: readonly string[]): {
       index += 1;
     } else if (arg === "--root") {
       root = valueOf(index, "--root");
+      index += 1;
+    } else if (arg === "--base") {
+      base = valueOf(index, "--base");
+      index += 1;
+    } else if (arg === "--head") {
+      head = valueOf(index, "--head");
+      index += 1;
+    } else if (arg === "--max-functions") {
+      const value = Number(valueOf(index, "--max-functions"));
+      if (!Number.isInteger(value) || value < 0) {
+        throw new Error("--max-functions must be a non-negative integer");
+      }
+      maxFunctions = value;
       index += 1;
     } else if (arg === "--mock") {
       mock = valueOf(index, "--mock");
@@ -120,15 +166,20 @@ function parseArgs(argv: readonly string[]): {
 
   return {
     command,
-    options: { diff, root, mock, baseUrl, model, noMutate, format, out },
+    options: {
+      diff,
+      root,
+      base,
+      head,
+      maxFunctions,
+      mock,
+      baseUrl,
+      model,
+      noMutate,
+      format,
+      out,
+    },
   };
-}
-
-function requireDiff(options: Options): string {
-  if (options.diff === null) {
-    throw new Error("missing --diff <file>");
-  }
-  return options.diff;
 }
 
 function loadMockResponses(path: string): readonly unknown[] {
@@ -170,7 +221,8 @@ function makeChat(options: Options): {
   }
   const fetchImpl = makeMockFetch(loadMockResponses(options.mock));
   return {
-    chat: async (opts: ChatOptions) => chatComplete({ ...opts, fetchImpl }),
+    chat: async (opts: ChatOptions) =>
+      chatComplete({ ...opts, fetchImpl, apiKey: "mocked-no-network" }),
     mocked: true,
   };
 }
@@ -210,6 +262,11 @@ async function runPing(options: Options): Promise<number> {
 
 /** Runs the CLI and returns the process exit code. */
 export async function main(argv: readonly string[]): Promise<number> {
+  if (argv.includes("--help") || argv[0] === "help") {
+    process.stdout.write(`${HELP}\n`);
+    return 0;
+  }
+
   let parsed: { command: string; options: Options };
   try {
     parsed = parseArgs(argv);
@@ -239,16 +296,50 @@ export async function main(argv: readonly string[]): Promise<number> {
     return 2;
   }
 
-  let diffPath: string;
-  try {
-    diffPath = requireDiff(options);
-  } catch (error) {
-    process.stderr.write(`${(error as Error).message}\n`);
-    return 2;
-  }
-
-  const diffText = readFileSync(resolve(diffPath), "utf8");
   const root = resolve(options.root);
+
+  // Work out the change set. `run` can diff git refs; every other command, and
+  // `run` with --diff, uses a saved unified diff against the working tree.
+  let diffText: string;
+  let analysisRoot = root;
+  let materialized: string | null = null;
+  try {
+    if (options.diff !== null) {
+      diffText = readFileSync(resolve(options.diff), "utf8");
+    } else if (command === "run") {
+      const base = options.base ?? "origin/main";
+      const head = options.head ?? "HEAD";
+      try {
+        diffText = gitDiff(root, base, head);
+        materialized = materializeRef(root, head);
+        analysisRoot = materialized;
+      } catch (error) {
+        process.stderr.write(`${(error as Error).message}\n`);
+        return 2;
+      }
+    } else {
+      process.stderr.write("missing --diff <file>\n");
+      return 2;
+    }
+    return await runCommand(
+      command,
+      options,
+      analysisRoot,
+      diffText,
+    );
+  } finally {
+    if (materialized !== null) {
+      removeMaterialized(materialized);
+    }
+  }
+}
+
+async function runCommand(
+  command: string,
+  options: Options,
+  root: string,
+  diffText: string,
+): Promise<number> {
   const functions = changedFunctions(root, parseUnifiedDiff(diffText));
 
   if (command === "functions") {
@@ -257,9 +348,13 @@ export async function main(argv: readonly string[]): Promise<number> {
   }
 
   const usage = analyzeUsage(root, functions);
-  const targets = usage
+  const allTargets = usage
     .filter((entry) => !entry.tested)
     .map((entry) => entry.function);
+  const targets =
+    options.maxFunctions === null
+      ? allTargets
+      : allTargets.slice(0, options.maxFunctions);
   const { chat, mocked } = makeChat(options);
   const generateOptions = {
     ...(chat === undefined ? {} : { chat }),
@@ -485,6 +580,20 @@ export async function main(argv: readonly string[]): Promise<number> {
 }
 
 const entry = process.argv[1];
-if (entry !== undefined && import.meta.url === pathToFileURL(entry).href) {
+if (entry !== undefined && isThisModule(entry)) {
   process.exitCode = await main(process.argv.slice(2));
+}
+
+/**
+ * Whether `entry` is this module.
+ *
+ * npm installs the binary as a symlink (`node_modules/.bin/testgap`), so the
+ * comparison must be made on real paths, not on the URL text.
+ */
+function isThisModule(entry: string): boolean {
+  try {
+    return realpathSync(entry) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
 }

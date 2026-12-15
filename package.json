@@ -8,15 +8,31 @@
   "engines": {
     "node": ">=22"
   },
+  "bin": {
+    "testgap": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "scripts",
+    "fixtures/basic",
+    "fixtures/mock",
+    "README.md",
+    "LICENSE"
+  ],
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsup",
     "test": "vitest run",
-    "lint": "tsc --noEmit -p tsconfig.json"
+    "lint": "tsc --noEmit -p tsconfig.json",
+    "predemo": "npm run build",
+    "demo": "d=$(mktemp -d) && bash scripts/fixture-repo.sh \"$d/repo\" && node dist/cli.js run --root \"$d/repo\" --base HEAD~1 --mock fixtures/mock/generate-responses.json; status=$?; rm -rf \"$d\"; exit $status"
+  },
+  "dependencies": {
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",
-    "tsx": "^4.19.2",
-    "typescript": "^5.7.2",
-    "vitest": "^2.1.8"
+    "tsup": "^8.3.5",
+    "tsx": "^4.19.2"
   }
 }
