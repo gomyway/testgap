@@ -17,7 +17,7 @@
  * instead of the network, and labels the output as mocked.
  */
 
-import { readFileSync, rmSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseUnifiedDiff } from "./diff.js";
@@ -25,6 +25,15 @@ import { changedFunctions } from "./functions.js";
 import { generateTests, type GenerateChat } from "./generate.js";
 import { chatComplete, hasApiKey, LlmError } from "./llm.js";
 import type { ChatOptions } from "./llm.js";
+import { modelId } from "./llm.js";
+import {
+  buildReportData,
+  renderReport,
+  type CaughtMutant,
+  type DroppedTest,
+  type ReportFormat,
+  type VerifiedTest,
+} from "./report.js";
 import {
   createWorkspace,
   removeWorkspace,
@@ -41,12 +50,14 @@ interface Options {
   readonly baseUrl: string | null;
   readonly model: string | null;
   readonly noMutate: boolean;
+  readonly format: ReportFormat | null;
+  readonly out: string | null;
 }
 
 const USAGE =
   "usage: cli <functions|analyze|generate|run|ping> [--diff <file>] " +
   "[--root <dir>] [--mock <response.json>] [--base-url <url>] " +
-  "[--model <id>] [--no-mutate]";
+  "[--model <id>] [--no-mutate] [--format md|json] [--out <path>]";
 
 function parseArgs(argv: readonly string[]): {
   command: string;
@@ -62,6 +73,8 @@ function parseArgs(argv: readonly string[]): {
   let baseUrl: string | null = null;
   let model: string | null = null;
   let noMutate = false;
+  let format: ReportFormat | null = null;
+  let out: string | null = null;
 
   const valueOf = (index: number, flag: string): string => {
     const value = rest[index + 1];
@@ -90,6 +103,16 @@ function parseArgs(argv: readonly string[]): {
       index += 1;
     } else if (arg === "--no-mutate") {
       noMutate = true;
+    } else if (arg === "--format") {
+      const value = valueOf(index, "--format");
+      if (value !== "md" && value !== "json") {
+        throw new Error(`unknown format: ${value}`);
+      }
+      format = value;
+      index += 1;
+    } else if (arg === "--out") {
+      out = valueOf(index, "--out");
+      index += 1;
     } else {
       throw new Error(`unknown argument: ${arg ?? ""}`);
     }
@@ -97,7 +120,7 @@ function parseArgs(argv: readonly string[]): {
 
   return {
     command,
-    options: { diff, root, mock, baseUrl, model, noMutate },
+    options: { diff, root, mock, baseUrl, model, noMutate, format, out },
   };
 }
 
@@ -197,6 +220,11 @@ export async function main(argv: readonly string[]): Promise<number> {
 
   const { command, options } = parsed;
 
+  if (options.out !== null && options.format === null) {
+    process.stderr.write("--out requires --format md|json\n");
+    return 2;
+  }
+
   if (command === "ping") {
     return runPing(options);
   }
@@ -258,110 +286,188 @@ export async function main(argv: readonly string[]): Promise<number> {
   // `run` works entirely inside a throwaway copy: generation writes only into
   // the copy, so the analysed tree stays byte-for-byte unchanged.
   if (command === "run") {
+    const runStarted = Date.now();
     const workspace = createWorkspace(root);
     try {
-    const report = await generateTests(workspace, targets, generateOptions);
-    for (const entry of report.generated) {
-      process.stdout.write(
-        `wrote ${entry.path} (${entry.func.name}, attempt ${entry.attempts})\n`,
-      );
-    }
-    for (const failure of report.failures) {
-      process.stderr.write(`failed ${failure.func.id}: ${failure.error}\n`);
-    }
-
-    const files = report.generated.map((entry) => entry.path);
-    const runReport: RunReport =
-      files.length > 0
-        ? runInWorkspace(workspace, files)
-        : {
-            results: [],
-            passed: 0,
-            failed: 0,
-            skipped: 0,
-            collectionErrors: [],
-            exitCode: 0,
-            timedOut: false,
-            output: "",
-            ok: true,
-          };
-    for (const test of runReport.results) {
-      process.stdout.write(
-        `${test.status.toUpperCase()} ${test.file} > ${test.name} (${Math.round(test.durationMs)}ms)\n`,
-      );
-      for (const message of test.failureMessages) {
-        process.stderr.write(`${message}\n`);
-      }
-    }
-    for (const failure of runReport.collectionErrors) {
-      process.stderr.write(
-        `ERROR ${failure.file.length > 0 ? failure.file : "vitest"}: ${failure.message}\n`,
-      );
-    }
-    if (runReport.timedOut) {
-      process.stderr.write("vitest run timed out\n");
-    }
-
-    let verified = 0;
-    let dropped = 0;
-    let failedBaseline = 0;
-    if (!options.noMutate && report.generated.length > 0) {
-      const entries = report.generated.map((entry) => ({
-        func: entry.func,
-        testFile: entry.path,
-      }));
-      const outcomes = verifyInWorkspace(workspace, entries);
-      for (const outcome of outcomes) {
-        for (const mutant of outcome.mutants) {
-          const state = outcome.killed.includes(mutant.id)
-            ? "KILLED"
-            : outcome.survived.includes(mutant.id)
-              ? "SURVIVED"
-              : "ERROR";
+      const human = options.format === null;
+      const report = await generateTests(workspace, targets, generateOptions);
+      if (human) {
+        for (const entry of report.generated) {
           process.stdout.write(
-            `MUTANT ${state} ${mutant.id} (${mutant.description})\n`,
+            `wrote ${entry.path} (${entry.func.name}, attempt ${entry.attempts})\n`,
           );
-        }
-        for (const error of outcome.errors) {
-          process.stderr.write(`ERROR mutant ${error}\n`);
-        }
-        if (!outcome.baselinePassed) {
-          failedBaseline += 1;
-          process.stderr.write(
-            `ERROR baseline ${outcome.testFile}: failed on the unchanged head, not verified\n`,
-          );
-          rmSync(join(workspace, outcome.testFile), { force: true });
-        } else if (outcome.verified) {
-          verified += 1;
-        } else {
-          dropped += 1;
-          rmSync(join(workspace, outcome.testFile), { force: true });
         }
       }
-    }
+      for (const failure of report.failures) {
+        process.stderr.write(`failed ${failure.func.id}: ${failure.error}\n`);
+      }
 
-    const suffix = mocked ? " (mocked)" : "";
-    const headSummary = `${report.generated.length} generated, ${runReport.passed} pass on head`;
-    const baselineSummary =
-      failedBaseline > 0 ? `, ${failedBaseline} failed baseline` : "";
-    process.stdout.write(
-      options.noMutate
-        ? `${headSummary}${suffix}\n`
-        : `${headSummary}, ${verified} verified, ${dropped} dropped${baselineSummary}${suffix}\n`,
-    );
-    if (runReport.collectionErrors.length > 0) {
-      process.stdout.write(
-        `${runReport.collectionErrors.length} collection error(s)\n`,
-      );
-    }
-    if (options.noMutate) {
-      process.stdout.write("mutation stage skipped (--no-mutate)\n");
-    }
-    return runReport.ok &&
-      report.failures.length === 0 &&
-      failedBaseline === 0
-      ? 0
-      : 1;
+      const files = report.generated.map((entry) => entry.path);
+      const runReport: RunReport =
+        files.length > 0
+          ? runInWorkspace(workspace, files)
+          : {
+              results: [],
+              passed: 0,
+              failed: 0,
+              skipped: 0,
+              collectionErrors: [],
+              exitCode: 0,
+              timedOut: false,
+              output: "",
+              ok: true,
+            };
+      for (const test of runReport.results) {
+        if (human) {
+          process.stdout.write(
+            `${test.status.toUpperCase()} ${test.file} > ${test.name} (${Math.round(test.durationMs)}ms)\n`,
+          );
+        }
+        for (const message of test.failureMessages) {
+          process.stderr.write(`${message}\n`);
+        }
+      }
+      for (const failure of runReport.collectionErrors) {
+        process.stderr.write(
+          `ERROR ${failure.file.length > 0 ? failure.file : "vitest"}: ${failure.message}\n`,
+        );
+      }
+      if (runReport.timedOut) {
+        process.stderr.write("vitest run timed out\n");
+      }
+
+      let verified = 0;
+      let dropped = 0;
+      let failedBaseline = 0;
+      const verifiedTests: VerifiedTest[] = [];
+      const droppedTests: DroppedTest[] = [];
+      for (const failure of report.failures) {
+        droppedTests.push({
+          functionId: failure.func.id,
+          testFile: "",
+          reason: `generation failed: ${failure.error.slice(0, 300)}`,
+        });
+      }
+      if (!options.noMutate && report.generated.length > 0) {
+        const entries = report.generated.map((entry) => ({
+          func: entry.func,
+          testFile: entry.path,
+        }));
+        const funcByTest = new Map(
+          entries.map((entry) => [entry.testFile, entry.func]),
+        );
+        const outcomes = verifyInWorkspace(workspace, entries);
+        for (const outcome of outcomes) {
+          const describe = (id: string): CaughtMutant => {
+            const mutant = outcome.mutants.find(
+              (candidate) => candidate.id === id,
+            );
+            return {
+              id,
+              description: mutant?.description ?? "",
+              line: mutant?.line ?? 0,
+            };
+          };
+          for (const mutant of outcome.mutants) {
+            const state = outcome.killed.includes(mutant.id)
+              ? "KILLED"
+              : outcome.survived.includes(mutant.id)
+                ? "SURVIVED"
+                : "ERROR";
+            if (human) {
+              process.stdout.write(
+                `MUTANT ${state} ${mutant.id} (${mutant.description})\n`,
+              );
+            }
+          }
+          for (const error of outcome.errors) {
+            process.stderr.write(`ERROR mutant ${error}\n`);
+          }
+          if (!outcome.baselinePassed) {
+            failedBaseline += 1;
+            droppedTests.push({
+              functionId: outcome.functionId,
+              testFile: outcome.testFile,
+              reason: "failed on the unchanged head",
+            });
+            process.stderr.write(
+              `ERROR baseline ${outcome.testFile}: failed on the unchanged head, not verified\n`,
+            );
+            rmSync(join(workspace, outcome.testFile), { force: true });
+          } else if (outcome.verified) {
+            verified += 1;
+            verifiedTests.push({
+              functionId: outcome.functionId,
+              file: funcByTest.get(outcome.testFile)?.file ?? "",
+              testFile: outcome.testFile,
+              code: readFileSync(join(workspace, outcome.testFile), "utf8"),
+              caught: outcome.killed.map(describe),
+              mutantsTotal: outcome.mutants.length,
+            });
+          } else {
+            dropped += 1;
+            droppedTests.push({
+              functionId: outcome.functionId,
+              testFile: outcome.testFile,
+              reason:
+                outcome.mutants.length === 0
+                  ? "no mutants could be generated"
+                  : `passed all ${outcome.mutants.length} mutants`,
+            });
+            rmSync(join(workspace, outcome.testFile), { force: true });
+          }
+        }
+      }
+
+      if (options.format === null) {
+        const suffix = mocked ? " (mocked)" : "";
+        const headSummary = `${report.generated.length} generated, ${runReport.passed} pass on head`;
+        const baselineSummary =
+          failedBaseline > 0 ? `, ${failedBaseline} failed baseline` : "";
+        process.stdout.write(
+          options.noMutate
+            ? `${headSummary}${suffix}\n`
+            : `${headSummary}, ${verified} verified, ${dropped} dropped${baselineSummary}${suffix}\n`,
+        );
+        if (runReport.collectionErrors.length > 0) {
+          process.stdout.write(
+            `${runReport.collectionErrors.length} collection error(s)\n`,
+          );
+        }
+        if (options.noMutate) {
+          process.stdout.write("mutation stage skipped (--no-mutate)\n");
+        }
+      } else {
+        const models =
+          report.models.length > 0
+            ? report.models
+            : [options.model ?? modelId()];
+        const data = buildReportData({
+          generated: report.generated.length,
+          passOnHead: runReport.passed,
+          verifiedTests,
+          dropped,
+          failedBaseline,
+          droppedTests,
+          mocked,
+          models,
+          usageByModel:
+            report.models.length > 0 ? report.usageByModel : {},
+          usage: report.usage,
+          durationMs: Date.now() - runStarted,
+        });
+        const text = renderReport(data, options.format);
+        if (options.out === null) {
+          process.stdout.write(text.endsWith("\n") ? text : `${text}\n`);
+        } else {
+          writeFileSync(resolve(options.out), text);
+        }
+      }
+      return runReport.ok &&
+        report.failures.length === 0 &&
+        failedBaseline === 0
+        ? 0
+        : 1;
   } finally {
     removeWorkspace(workspace);
   }

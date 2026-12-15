@@ -75,6 +75,14 @@ failed baseline, is never checked against mutants, and makes the command exit
 nonzero. A file that fails to collect, a missing report or a failing test also
 exits nonzero with a diagnostic. `--no-mutate` skips the mutation stage.
 
+`--format md` or `--format json` renders a report instead of the line output:
+it opens with an HTML marker and a `TestGap` heading, gives one collapsible
+`<details>` block per verified test (its source, the mutants it caught and
+their `file:line`), lists every dropped test with its reason, and ends with a
+footer naming the model(s) the provider actually reported, token usage
+(including repair attempts), the estimated cost (unknown pricing stays
+unknown), duration and version. `--out <path>` writes the report to a file.
+
 `ping` exits 2 with `FIREWORKS_API_KEY not set` when the key is absent. When
 `--mock` is used the output line ends in `(mocked)` so the evidence is never
 mistaken for a live call.

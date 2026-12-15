@@ -14,7 +14,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ChangedFunction } from "./functions.js";
-import type { ChatMessage, ChatOptions, LlmResult } from "./llm.js";
+import type { ChatMessage, ChatOptions, LlmResult, LlmUsage } from "./llm.js";
 import { chatComplete } from "./llm.js";
 import { findTestFiles } from "./untested.js";
 
@@ -49,6 +49,13 @@ export interface GenerateFailure {
 export interface GenerateReport {
   readonly generated: readonly GeneratedTest[];
   readonly failures: readonly GenerateFailure[];
+  /** Models the provider reported, in first-seen order. */
+  readonly models: readonly string[];
+  /** Token usage of every model call, including repair attempts. */
+  readonly usage: LlmUsage;
+  /** Token usage per reported model. */
+  readonly usageByModel: Readonly<Record<string, LlmUsage>>;
+  readonly durationMs: number;
 }
 
 const MAX_ATTEMPTS = 2;
@@ -278,6 +285,14 @@ export async function generateTests(
   const generated: GeneratedTest[] = [];
   const failures: GenerateFailure[] = [];
   const testPaths = resolveTestPaths(functions);
+  const runStarted = Date.now();
+  const models: string[] = [];
+  const usageByModel: Record<string, LlmUsage> = {};
+  let usage: LlmUsage = {
+    promptTokens: 0,
+    completionTokens: 0,
+    totalTokens: 0,
+  };
 
   for (const func of functions) {
     const testPath = testPaths.get(func.id) ?? generatedTestPath(func);
@@ -317,6 +332,25 @@ export async function generateTests(
         failures.push({ func, error: (error as Error).message });
         break;
       }
+      usage = {
+        promptTokens: usage.promptTokens + answer.usage.promptTokens,
+        completionTokens: usage.completionTokens + answer.usage.completionTokens,
+        totalTokens: usage.totalTokens + answer.usage.totalTokens,
+      };
+      if (!models.includes(answer.model)) {
+        models.push(answer.model);
+      }
+      const previous = usageByModel[answer.model] ?? {
+        promptTokens: 0,
+        completionTokens: 0,
+        totalTokens: 0,
+      };
+      usageByModel[answer.model] = {
+        promptTokens: previous.promptTokens + answer.usage.promptTokens,
+        completionTokens:
+          previous.completionTokens + answer.usage.completionTokens,
+        totalTokens: previous.totalTokens + answer.usage.totalTokens,
+      };
 
       const source = stripFences(answer.text);
       const absolute = join(root, testPath);
@@ -346,7 +380,14 @@ export async function generateTests(
     }
   }
 
-  return { generated, failures };
+  return {
+    generated,
+    failures,
+    models,
+    usage,
+    usageByModel,
+    durationMs: Date.now() - runStarted,
+  };
 }
 
 // Re-exported so callers need only this module for the generation pipeline.
