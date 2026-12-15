@@ -9,6 +9,10 @@
  * Every other failure is raised immediately as an `LlmError`.
  */
 
+import { modelId } from "./config.js";
+
+export { DEFAULT_MODEL, modelId } from "./config.js";
+
 /** One message in the chat transcript. */
 export interface ChatMessage {
   readonly role: "system" | "user" | "assistant";
@@ -63,22 +67,11 @@ export class LlmError extends Error {
   }
 }
 
-/** Open-weight default model, served by Fireworks. */
-export const DEFAULT_MODEL = "accounts/fireworks/models/llama-v3p1-8b-instruct";
-
 /** Public, documented Fireworks inference base URL. */
 export const DEFAULT_BASE_URL = "https://api.fireworks.ai/inference/v1";
 
 const BASE_BACKOFF_MS = 250;
 const MAX_BACKOFF_MS = 4_000;
-
-/** Resolves the model id for this run. */
-export function modelId(): string {
-  const configured = process.env["TESTGAP_MODEL"];
-  return configured !== undefined && configured.length > 0
-    ? configured
-    : DEFAULT_MODEL;
-}
 
 /** Whether a key is present. Never returns or logs the key itself. */
 export function hasApiKey(): boolean {

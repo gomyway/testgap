@@ -1,0 +1,17 @@
+/**
+ * Runtime configuration.
+ *
+ * The model id is the single default for the whole tool. `TESTGAP_MODEL`
+ * overrides it; nothing here reads or stores credentials.
+ */
+
+/** Open-weight model id served by Fireworks. */
+export const DEFAULT_MODEL = "accounts/fireworks/models/llama-v3p1-8b-instruct";
+
+/** Resolves the model id for this run. */
+export function modelId(): string {
+  const configured = process.env["TESTGAP_MODEL"];
+  return configured !== undefined && configured.length > 0
+    ? configured
+    : DEFAULT_MODEL;
+}

@@ -319,6 +319,13 @@ import { mkdirSync, readFileSync as readFileSync3, rmSync, writeFileSync } from 
 import { dirname as dirname2, join as join3, relative as relative2, sep as sep2 } from "path";
 import * as ts3 from "typescript";
 
+// src/config.ts
+var DEFAULT_MODEL = "accounts/fireworks/models/llama-v3p1-8b-instruct";
+function modelId() {
+  const configured = process.env["TESTGAP_MODEL"];
+  return configured !== void 0 && configured.length > 0 ? configured : DEFAULT_MODEL;
+}
+
 // src/llm.ts
 var LlmError = class extends Error {
   status;
@@ -328,14 +335,9 @@ var LlmError = class extends Error {
     this.status = status;
   }
 };
-var DEFAULT_MODEL = "accounts/fireworks/models/llama-v3p1-8b-instruct";
 var DEFAULT_BASE_URL = "https://api.fireworks.ai/inference/v1";
 var BASE_BACKOFF_MS = 250;
 var MAX_BACKOFF_MS = 4e3;
-function modelId() {
-  const configured = process.env["TESTGAP_MODEL"];
-  return configured !== void 0 && configured.length > 0 ? configured : DEFAULT_MODEL;
-}
 function hasApiKey() {
   const key = process.env["FIREWORKS_API_KEY"];
   return key !== void 0 && key.length > 0;
