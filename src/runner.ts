@@ -46,6 +46,9 @@ export default defineConfig({
   test: {
     include: [".testgap/**/*.testgap.test.ts"],
     environment: "node",
+    // The sandbox keeps node_modules read-only; Vitest must not try to write
+    // its result cache there.
+    cache: false,
   },
 });
 `;
