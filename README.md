@@ -185,12 +185,20 @@ Live demo: https://testgap-3u7.pages.dev
 The demo page picks a demo pull request or analyses a pasted public pull
 request URL. When no model key is live it falls back to a labelled recording:
 the banner says when the run was recorded and whether that recording came from
-a real or a mocked run. The recordings shipped today are labelled mocked.
+a real or a mocked run. The demo PR 1–3 recordings are labelled mocked; the
+live ky PR 867 recording is labelled LIVE.
 
 A worked example of the full loop on a real public diff, with its captured CLI
 output and run-log line, is in
 [`examples/real-diffs/ky-pr-867`](examples/real-diffs/ky-pr-867/README.md);
 that run was mocked (offline scripted responder, no model call).
+
+A **real live run** on the same input exists in
+[`examples/real-diffs/ky-pr-867/live/`](examples/real-diffs/ky-pr-867/live/README.md)
+(provider-reported model `glm-5p3`, 19245 tokens, 1 verified test), and the
+demo page replays it from its recording
+[`web/recordings/pr-867.json`](web/recordings/pr-867.json) under the label
+LIVE.
 
 ## How it was built
 

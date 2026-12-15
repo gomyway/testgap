@@ -1,0 +1,47 @@
+{
+  "format": "testgap-recording",
+  "recordedAt": "2026-12-15T19:55:28.608Z",
+  "source": "live",
+  "pr": 867,
+  "repository": "sindresorhus/ky",
+  "summary": "1 generated, 29 pass on head, 1 verified, 0 dropped",
+  "note": "live run with --model auto on ky pull request 867",
+  "model": "glm-5p3",
+  "runLog": {
+    "time": "2026-12-15T19:55:28.608Z",
+    "model": "glm-5p3",
+    "tokens": 19245,
+    "functionsMapped": 1,
+    "testsGenerated": 1,
+    "passingOnHead": 29,
+    "mutationScore": 1,
+    "droppedTests": 0,
+    "truncated": 0
+  },
+  "verifiedTests": [
+    {
+      "functionId": "source/utils/merge.ts#deepMerge",
+      "file": "source/utils/merge.ts",
+      "testFile": ".testgap/deepMerge.testgap.test.ts",
+      "code": "import {describe, expect, it} from 'vitest';\nimport {deepMerge, replaceOption} from '../source/utils/merge.js';\n\ndescribe('deepMerge', () => {\n\tit('merges plain objects deeply', () => {\n\t\tconst result = deepMerge<any>({a: {b: 1, c: 2}}, {a: {c: 3, d: 4}});\n\t\texpect(result).toEqual({a: {b: 1, c: 3, d: 4}});\n\t});\n\n\tit('returns an empty object when no sources are given', () => {\n\t\texpect(deepMerge<any>()).toEqual({});\n\t});\n\n\tit('ignores undefined sources', () => {\n\t\texpect(deepMerge<any>({a: 1}, undefined, {b: 2})).toEqual({a: 1, b: 2});\n\t});\n\n\tit('concatenates arrays', () => {\n\t\tconst result = deepMerge<any>({list: [1, 2]}, {list: [3]});\n\t\texpect(result.list).toEqual([1, 2, 3]);\n\t});\n\n\tit('overwrites primitives', () => {\n\t\tconst result = deepMerge<any>({a: 1}, {a: 2});\n\t\texpect(result.a).toBe(2);\n\t});\n\n\tit('merges headers', () => {\n\t\tconst result = deepMerge<any>({headers: {'x-a': '1'}}, {headers: {'x-b': '2'}});\n\t\texpect(result.headers).toEqual({'x-a': '1', 'x-b': '2'});\n\t});\n\n\tit('replaces headers when marked with replaceOption', () => {\n\t\tconst result = deepMerge<any>({headers: {'x-a': '1'}}, {headers: replaceOption({'x-b': '2'})});\n\t\texpect(result.headers).toEqual({'x-b': '2'});\n\t});\n\n\tit('merges hooks by appending arrays', () => {\n\t\tconst h1 = () => {};\n\t\tconst h2 = () => {};\n\t\tconst result = deepMerge<any>({hooks: {beforeRequest: [h1]}}, {hooks: {beforeRequest: [h2]}});\n\t\texpect(result.hooks.beforeRequest).toEqual([h1, h2]);\n\t\texpect(result.hooks.init).toEqual([]);\n\t});\n\n\tit('replaces hooks when marked with replaceOption', () => {\n\t\tconst h1 = () => {};\n\t\tconst h2 = () => {};\n\t\tconst result = deepMerge<any>({hooks: {beforeRequest: [h1]}}, {hooks: replaceOption({beforeRequest: [h2]})});\n\t\texpect(result.hooks.beforeRequest).toEqual([h2]);\n\t});\n\n\tit('treats an explicitly undefined hook as an empty array', () => {\n\t\tconst h1 = () => {};\n\t\tconst result = deepMerge<any>({hooks: {beforeRequest: [h1]}}, {hooks: {beforeRequest: undefined}});\n\t\texpect(result.hooks.beforeRequest).toEqual([]);\n\t});\n\n\tit('shallow merges context objects', () => {\n\t\tconst result = deepMerge<any>({context: {a: {x: 1}, b: 1}}, {context: {a: {y: 2}}});\n\t\texpect(result.context).toEqual({a: {y: 2}, b: 1});\n\t});\n\n\tit('replaces context when marked with replaceOption', () => {\n\t\tconst result = deepMerge<any>({context: {a: 1}}, {context: replaceOption({b: 2})});\n\t\texpect(result.context).toEqual({b: 2});\n\t});\n\n\tit('throws when context is not an object', () => {\n\t\texpect(() => deepMerge<any>({context: 'nope'})).toThrow(TypeError);\n\t\texpect(() => deepMerge<any>({context: [1]})).toThrow(TypeError);\n\t});\n\n\tit('normalizes context undefined/null to an empty object', () => {\n\t\tconst result = deepMerge<any>({context: {a: 1}}, {context: undefined});\n\t\texpect(result.context).toEqual({});\n\t});\n\n\tit('merges searchParams from objects into URLSearchParams', () => {\n\t\tconst result = deepMerge<any>({searchParams: {a: '1'}}, {searchParams: {b: '2'}});\n\t\texpect(result.searchParams).toBeInstanceOf(URLSearchParams);\n\t\texpect(result.searchParams.get('a')).toBe('1');\n\t\texpect(result.searchParams.get('b')).toBe('2');\n\t});\n\n\tit('preserves string searchParams from a single source', () => {\n\t\tconst result = deepMerge<any>({searchParams: 'a=1&b=2'});\n\t\texpect(result.searchParams).toBe('a=1&b=2');\n\t});\n\n\tit('appends duplicate keys when merging searchParams', () => {\n\t\tconst result = deepMerge<any>({searchParams: {a: '1'}}, {searchParams: {a: '2'}});\n\t\texpect(result.searchParams.getAll('a')).toEqual(['1', '2']);\n\t});\n\n\tit('removes searchParams when set to undefined', () => {\n\t\tconst result = deepMerge<any>({searchParams: {a: '1'}}, {searchParams: undefined});\n\t\texpect('searchParams' in result).toBe(false);\n\t});\n\n\tit('replaces searchParams when marked with replaceOption', () => {\n\t\tconst result = deepMerge<any>({searchParams: {a: '1'}}, {searchParams: replaceOption({b: '2'})});\n\t\texpect(result.searchParams).toEqual({b: '2'});\n\t});\n\n\tit('deletes searchParams keys with undefined values', () => {\n\t\tconst result = deepMerge<any>({searchParams: {a: '1', b: '2'}}, {searchParams: {a: undefined}});\n\t\texpect(result.searchParams.get('a')).toBe(null);\n\t\texpect(result.searchParams.get('b')).toBe('2');\n\t});\n\n\tit('does not resurrect deleted params in later merges', () => {\n\t\tconst result = deepMerge<any>(\n\t\t\t{searchParams: {a: '1', b: '2'}},\n\t\t\t{searchParams: {a: undefined}},\n\t\t\t{searchParams: new URLSearchParams('c=3')},\n\t\t);\n\t\texpect(result.searchParams.get('a')).toBe(null);\n\t\texpect(result.searchParams.get('b')).toBe('2');\n\t\texpect(result.searchParams.get('c')).toBe('3');\n\t});\n\n\tit('accepts array-form searchParams when merging', () => {\n\t\tconst result = deepMerge<any>({searchParams: [['a', '1']]}, {searchParams: [['b', '2']]});\n\t\texpect(result.searchParams).toBeInstanceOf(URLSearchParams);\n\t\texpect(result.searchParams.get('a')).toBe('1');\n\t\texpect(result.searchParams.get('b')).toBe('2');\n\t});\n\n\tit('throws on malformed array searchParams', () => {\n\t\texpect(() => deepMerge<any>({searchParams: {a: '1'}}, {searchParams: [['a']]})).toThrow(TypeError);\n\t\texpect(() => deepMerge<any>({searchParams: {a: '1'}}, {searchParams: ['a=1']})).toThrow(TypeError);\n\t});\n\n\tit('keeps a single AbortSignal as-is', () => {\n\t\tconst controller = new AbortController();\n\t\tconst result = deepMerge<any>({signal: controller.signal});\n\t\texpect(result.signal).toBe(controller.signal);\n\t});\n\n\tit('combines multiple AbortSignals', () => {\n\t\tconst c1 = new AbortController();\n\t\tconst c2 = new AbortController();\n\t\tconst result = deepMerge<any>({signal: c1.signal}, {signal: c2.signal});\n\t\texpect(result.signal).toBeInstanceOf(AbortSignal);\n\t\texpect(result.signal.aborted).toBe(false);\n\t\tc2.abort();\n\t\texpect(result.signal.aborted).toBe(true);\n\t});\n\n\tit('expands numeric retry shorthand when extended with an object', () => {\n\t\tconst result = deepMerge<any>({retry: 3}, {retry: {methods: ['get']}});\n\t\texpect(result.retry).toEqual({limit: 3, methods: ['get']});\n\t});\n\n\tit('does not expand nested retry keys outside the root level', () => {\n\t\tconst result = deepMerge<any>({json: {retry: 3}}, {json: {retry: {limit: 5}}});\n\t\texpect(result.json.retry).toEqual({limit: 5});\n\t});\n\n\tit('replaces nested objects marked with replaceOption', () => {\n\t\tconst result = deepMerge<any>({a: {b: 1, c: 2}}, {a: replaceOption({d: 3})});\n\t\texpect(result.a).toEqual({d: 3});\n\t});\n\n\tit('does not mutate the input sources', () => {\n\t\tconst source1 = {a: {b: 1}};\n\t\tconst source2 = {a: {c: 2}};\n\t\tdeepMerge<any>(source1, source2);\n\t\texpect(source1).toEqual({a: {b: 1}});\n\t\texpect(source2).toEqual({a: {c: 2}});\n\t});\n});\n",
+      "caught": [
+        {
+          "id": "source/utils/merge.ts#deepMerge#m1",
+          "description": "flip true to false",
+          "line": 324
+        }
+      ],
+      "mutantsTotal": 1
+    }
+  ],
+  "droppedTests": [],
+  "headResults": [],
+  "mutantVerdicts": [
+    {
+      "mutantId": "source/utils/merge.ts#deepMerge#m1",
+      "description": "flip true to false",
+      "state": "KILLED",
+      "line": 324
+    }
+  ]
+}

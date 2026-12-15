@@ -25,6 +25,9 @@ not a model call; every output is labelled mocked.
 The captured CLI output is in `cli-output.txt` and the run-log line is in
 `run-log.jsonl`.
 
+A **LIVE** run of the same input (real model call, labelled LIVE) is kept
+separately in [`live/`](live/README.md).
+
 ## Reproduce
 
 From the repository root, with the head tree of the merged commit checked out

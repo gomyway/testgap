@@ -69,4 +69,22 @@ describe("shipped recordings", () => {
     expect(recording.summary).toContain("0 generated");
     expect(recording.verifiedTests).toHaveLength(0);
   });
+
+  it("replays the live ky PR 867 run labelled live with its provider model", () => {
+    const recording = JSON.parse(
+      readFileSync(join(recordingsDirectory, "pr-867.json"), "utf8"),
+    ) as Recording & {
+      readonly model: string;
+      readonly runLog: { readonly model: string; readonly tokens: number };
+      readonly mutantVerdicts: readonly { readonly state: string }[];
+    };
+
+    expect(recording.source).toBe("live");
+    expect(recording.model).toBe("glm-5p3");
+    expect(recording.runLog.model).toBe("glm-5p3");
+    expect(recording.runLog.tokens).toBe(19245);
+    expect(recording.summary).toContain("1 verified");
+    expect(recording.verifiedTests).toHaveLength(1);
+    expect(recording.mutantVerdicts[0]?.state).toBe("KILLED");
+  });
 });

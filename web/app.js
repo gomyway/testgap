@@ -76,7 +76,7 @@ function hideBanner() {
 
 function showBanner(recording, reason) {
   const source =
-    recording.source === "mocked" ? "mocked run" : "real run";
+    recording.source === "mocked" ? "mocked run" : "LIVE run";
   const when =
     typeof recording.recordedAt === "string"
       ? recording.recordedAt.replace("T", " ").replace("Z", " UTC")
