@@ -18,6 +18,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { LlmUsage } from "./llm.js";
 import { estimateCost, PRICE_LABEL } from "./pricing.js";
+import type { RunLogEntry } from "./runlog.js";
+import { buildRunLogEntry } from "./runlog.js";
 
 /** Value inside the HTML comment marker on the first line. */
 export const REPORT_MARKER = "testgap";
@@ -90,12 +92,14 @@ export interface ReportData {
   readonly costLabel: string;
   readonly durationMs: number;
   readonly version: string;
+  readonly runLog: RunLogEntry;
 }
 
 /** Raw facts the CLI collects while running. */
 export interface ReportFacts {
   readonly generated: number;
   readonly passOnHead: number;
+  readonly functionsMapped: number;
   readonly verifiedTests: readonly VerifiedTest[];
   /** Tests that passed on head but caught no mutant. */
   readonly dropped: number;
@@ -166,6 +170,20 @@ export function buildReportData(facts: ReportFacts): ReportData {
     costLabel: PRICE_LABEL,
     durationMs: facts.durationMs,
     version: packageVersion(),
+    runLog: buildRunLogEntry(
+      {
+        models: facts.models,
+        usage: facts.usage,
+        summary: {
+          generated: facts.generated,
+          passOnHead: facts.passOnHead,
+          dropped: facts.dropped,
+          mocked: facts.mocked,
+        },
+        mutantVerdicts: facts.mutantVerdicts,
+      },
+      facts.functionsMapped,
+    ),
   };
 }
 
@@ -271,6 +289,7 @@ export function renderJson(data: ReportData): string {
       droppedTests: data.droppedTests,
       headResults: data.headResults,
       mutantVerdicts: data.mutantVerdicts,
+      runLog: data.runLog,
       models: data.models,
       usage: data.usage,
       costUsd: data.costUsd,

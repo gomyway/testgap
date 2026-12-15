@@ -47,6 +47,7 @@ const REPORT_JSON = JSON.stringify(
     },
     usage: { promptTokens: 10, completionTokens: 5, totalTokens: 15 },
     durationMs: 100,
+    functionsMapped: 1,
     headResults: [],
     mutantVerdicts: [],
     verifiedTests: [],

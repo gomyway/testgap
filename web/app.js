@@ -232,6 +232,16 @@ function renderRecording(recording) {
       element("p", "muted", `Model reported by the provider: ${recording.model}`),
     );
   }
+
+  if (recording.runLog) {
+    container.appendChild(
+      element(
+        "p",
+        "muted",
+        `Run log: ${JSON.stringify(recording.runLog)}`,
+      ),
+    );
+  }
 }
 
 async function playRecording(prNumber, reason) {

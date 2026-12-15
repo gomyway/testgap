@@ -1,0 +1,30 @@
+# Run log
+
+Every TestGap run produces one JSON line summarising the model work and the
+outcome:
+
+```json
+{"time":"2026-12-15T04:30:00Z","model":"accounts/fireworks/models/llama-v3p1-8b-instruct","tokens":988,"functionsMapped":2,"testsGenerated":2,"passingOnHead":4,"mutationScore":0.667,"droppedTests":0}
+```
+
+Fields:
+
+- `time` — when the run finished (ISO 8601).
+- `model` — the model id the responses named; `mocked` when a mocked run
+  produced no response; `null` when nothing ran.
+- `tokens` — total tokens the responses reported, including repair attempts.
+- `functionsMapped` — changed functions the diff mapped.
+- `testsGenerated` — test files written and type-checked.
+- `passingOnHead` — tests that passed on the unchanged head.
+- `mutationScore` — killed mutants over evaluated mutants, or `null` when the
+  mutation stage did not run.
+- `droppedTests` — tests that were not kept (failed baseline, vacuous, or
+  unmutable).
+
+Where it appears:
+
+- the CLI's line output prints the line after the summary;
+- the JSON report carries the same object as `runLog`;
+- the Action logs the line and appends it to the job summary;
+- the demo page's recorded mode shows the bundled recordings' log line;
+- setting `TESTGAP_RUN_LOG` to a path appends the line to that file.

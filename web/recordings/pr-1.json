@@ -10,5 +10,15 @@
   "verifiedTests": [],
   "droppedTests": [],
   "headResults": [],
-  "mutantVerdicts": []
+  "mutantVerdicts": [],
+  "runLog": {
+    "time": "2026-12-15T04:30:00Z",
+    "model": "mocked",
+    "tokens": 0,
+    "functionsMapped": 0,
+    "testsGenerated": 0,
+    "passingOnHead": 0,
+    "mutationScore": null,
+    "droppedTests": 0
+  }
 }

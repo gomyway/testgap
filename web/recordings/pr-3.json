@@ -16,11 +16,41 @@
     }
   ],
   "headResults": [
-    { "file": ".testgap/clampPercent.testgap.test.ts", "name": "clampPercent is defined", "status": "passed", "durationMs": 0 }
+    {
+      "file": ".testgap/clampPercent.testgap.test.ts",
+      "name": "clampPercent is defined",
+      "status": "passed",
+      "durationMs": 0
+    }
   ],
   "mutantVerdicts": [
-    { "mutantId": "src/price.ts#clampPercent#m1", "description": "change 0 to 1", "state": "SURVIVED", "line": 23 },
-    { "mutantId": "src/price.ts#clampPercent#m2", "description": "change 100 to 101", "state": "SURVIVED", "line": 23 },
-    { "mutantId": "src/price.ts#clampPercent#m3", "description": "return undefined instead of the expression", "state": "SURVIVED", "line": 23 }
-  ]
+    {
+      "mutantId": "src/price.ts#clampPercent#m1",
+      "description": "change 0 to 1",
+      "state": "SURVIVED",
+      "line": 23
+    },
+    {
+      "mutantId": "src/price.ts#clampPercent#m2",
+      "description": "change 100 to 101",
+      "state": "SURVIVED",
+      "line": 23
+    },
+    {
+      "mutantId": "src/price.ts#clampPercent#m3",
+      "description": "return undefined instead of the expression",
+      "state": "SURVIVED",
+      "line": 23
+    }
+  ],
+  "runLog": {
+    "time": "2026-12-15T04:30:00Z",
+    "model": "accounts/fireworks/models/llama-v3p1-8b-instruct",
+    "tokens": 150,
+    "functionsMapped": 1,
+    "testsGenerated": 1,
+    "passingOnHead": 1,
+    "mutationScore": 0,
+    "droppedTests": 1
+  }
 }

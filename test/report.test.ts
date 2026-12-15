@@ -25,6 +25,7 @@ const FACTS: ReportFacts = {
   },
   usage: { promptTokens: 800, completionTokens: 200, totalTokens: 1000 },
   durationMs: 1234,
+  functionsMapped: 1,
   headResults: [
     {
       file: ".testgap/applyDiscount.testgap.test.ts",
@@ -160,6 +161,13 @@ describe("renderJson", () => {
         caught: readonly { line: number }[];
       }[];
       droppedTests: readonly { reason: string }[];
+      headResults: readonly unknown[];
+      mutantVerdicts: readonly unknown[];
+      runLog: {
+        model: string | null;
+        functionsMapped: number;
+        mutationScore: number | null;
+      };
       models: readonly string[];
       usage: { totalTokens: number };
       costUsd: number | null;
@@ -178,6 +186,11 @@ describe("renderJson", () => {
     expect(parsed.droppedTests).toHaveLength(2);
     expect(parsed.headResults).toHaveLength(1);
     expect(parsed.mutantVerdicts).toHaveLength(2);
+    expect(parsed.runLog).toMatchObject({
+      model: "accounts/fireworks/models/fixture-reported",
+      functionsMapped: 1,
+      mutationScore: 0.5,
+    });
     expect(parsed.models).toEqual(["accounts/fireworks/models/fixture-reported"]);
     expect(parsed.usage.totalTokens).toBe(1000);
     expect(parsed.costUsd).toBeNull();
@@ -204,6 +217,7 @@ describe("buildReportData cost", () => {
       },
       usage: { promptTokens: 500_000, completionTokens: 500_000, totalTokens: 1_000_000 },
       durationMs: 10,
+      functionsMapped: 1,
       headResults: [],
       mutantVerdicts: [],
       verifiedTests: [],
@@ -238,6 +252,7 @@ describe("buildReportData cost", () => {
       },
       usage: { promptTokens: 20, completionTokens: 20, totalTokens: 40 },
       durationMs: 10,
+      functionsMapped: 1,
       headResults: [],
       mutantVerdicts: [],
       verifiedTests: [],

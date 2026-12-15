@@ -50,6 +50,13 @@ function modulesDirectory() {
 import { readFileSync } from "fs";
 import { join as join2 } from "path";
 import { fileURLToPath } from "url";
+
+// src/runlog.ts
+function runLogLine(entry2) {
+  return JSON.stringify(entry2);
+}
+
+// src/report.ts
 var REPORT_MARKER = "testgap";
 var TOOL_ROOT = fileURLToPath(new URL("..", import.meta.url));
 function summaryLine(summary) {
@@ -479,12 +486,21 @@ ${note}
       return 0;
     }
     log(summaryLine(data.summary));
+    log(runLogLine(data.runLog));
     const markdown = renderMarkdown(data);
     const summaryFile = env["GITHUB_STEP_SUMMARY"];
     if (summaryFile !== void 0) {
       try {
-        appendFileSync(summaryFile, `${markdown}
-`);
+        appendFileSync(
+          summaryFile,
+          `${markdown}
+### Run log
+
+\`\`\`
+${runLogLine(data.runLog)}
+\`\`\`
+`
+        );
       } catch {
         log("::warning::could not write the job summary");
       }

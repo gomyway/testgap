@@ -14,7 +14,7 @@
  * labels the output as mocked.
  */
 
-import { readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseUnifiedDiff } from "./diff.js";
@@ -46,6 +46,7 @@ import {
   type RunOptions,
   type RunReport,
 } from "./runner.js";
+import { runLogLine } from "./runlog.js";
 import { detectSandbox } from "./sandbox.js";
 import { analyzeUsage } from "./untested.js";
 
@@ -576,6 +577,29 @@ async function runCommand(
         }
       }
 
+      const data = buildReportData({
+        generated: report.generated.length,
+        passOnHead: runReport.passed,
+        functionsMapped: functions.length,
+        verifiedTests,
+        dropped,
+        failedBaseline,
+        droppedTests,
+        mocked,
+        models:
+          report.models.length > 0 ? report.models : [options.model ?? modelId()],
+        usageByModel: report.models.length > 0 ? report.usageByModel : {},
+        usage: report.usage,
+        durationMs: Date.now() - runStarted,
+        headResults: runReport.results.map((test) => ({
+          file: test.file,
+          name: test.name,
+          status: test.status,
+          durationMs: test.durationMs,
+        })),
+        mutantVerdicts,
+      });
+
       if (options.format === null) {
         const suffix = mocked ? " (mocked)" : "";
         const headSummary = `${report.generated.length} generated, ${runReport.passed} pass on head`;
@@ -594,38 +618,18 @@ async function runCommand(
         if (options.noMutate) {
           process.stdout.write("mutation stage skipped (--no-mutate)\n");
         }
+        process.stdout.write(`${runLogLine(data.runLog)}\n`);
       } else {
-        const models =
-          report.models.length > 0
-            ? report.models
-            : [options.model ?? modelId()];
-        const data = buildReportData({
-          generated: report.generated.length,
-          passOnHead: runReport.passed,
-          verifiedTests,
-          dropped,
-          failedBaseline,
-          droppedTests,
-          mocked,
-          models,
-          usageByModel:
-            report.models.length > 0 ? report.usageByModel : {},
-          usage: report.usage,
-          durationMs: Date.now() - runStarted,
-          headResults: runReport.results.map((test) => ({
-            file: test.file,
-            name: test.name,
-            status: test.status,
-            durationMs: test.durationMs,
-          })),
-          mutantVerdicts,
-        });
         const text = renderReport(data, options.format);
         if (options.out === null) {
           process.stdout.write(text.endsWith("\n") ? text : `${text}\n`);
         } else {
           writeFileSync(resolve(options.out), text);
         }
+      }
+      const runLogTarget = process.env["TESTGAP_RUN_LOG"];
+      if (runLogTarget !== undefined && runLogTarget.length > 0) {
+        appendFileSync(runLogTarget, `${runLogLine(data.runLog)}\n`);
       }
       return runReport.ok &&
         report.failures.length === 0 &&

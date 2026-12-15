@@ -34,6 +34,7 @@ import {
   summaryLine,
   type ReportData,
 } from "./report.js";
+import { runLogLine } from "./runlog.js";
 import { detectSandbox, type Sandbox } from "./sandbox.js";
 
 /** Marker that makes the pull request comment sticky. */
@@ -422,12 +423,16 @@ export async function runAction(
     }
 
     log(summaryLine(data.summary));
+    log(runLogLine(data.runLog));
     const markdown = renderMarkdown(data);
 
     const summaryFile = env["GITHUB_STEP_SUMMARY"];
     if (summaryFile !== undefined) {
       try {
-        appendFileSync(summaryFile, `${markdown}\n`);
+        appendFileSync(
+          summaryFile,
+          `${markdown}\n### Run log\n\n\`\`\`\n${runLogLine(data.runLog)}\n\`\`\`\n`,
+        );
       } catch {
         log("::warning::could not write the job summary");
       }

@@ -43,6 +43,7 @@ const recording = {
   repository: "gomyway/testgap-demo",
   summary: parts.join(", "),
   model: (report.models && report.models[0]) || null,
+  runLog: report.runLog || null,
   verifiedTests: report.verifiedTests || [],
   droppedTests: report.droppedTests || [],
   headResults: report.headResults || [],

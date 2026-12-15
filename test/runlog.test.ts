@@ -1,0 +1,70 @@
+import { describe, expect, it } from "vitest";
+import {
+  buildRunLogEntry,
+  mutationScore,
+  runLogLine,
+  type RunLogSource,
+} from "../src/runlog.js";
+
+const BASE: RunLogSource = {
+  models: ["accounts/fireworks/models/llama-v3p1-8b-instruct"],
+  usage: { totalTokens: 120 },
+  summary: { generated: 2, passOnHead: 4, dropped: 1, mocked: false },
+  mutantVerdicts: [
+    { state: "KILLED" },
+    { state: "KILLED" },
+    { state: "SURVIVED" },
+    { state: "SURVIVED" },
+  ],
+};
+
+describe("mutationScore", () => {
+  it("is killed over evaluated mutants", () => {
+    expect(mutationScore(BASE.mutantVerdicts)).toBe(0.5);
+  });
+
+  it("is null when nothing was mutated", () => {
+    expect(mutationScore([])).toBeNull();
+  });
+});
+
+describe("buildRunLogEntry", () => {
+  it("names the model the response reported", () => {
+    const entry = buildRunLogEntry(BASE, 3);
+
+    expect(entry.model).toBe("accounts/fireworks/models/llama-v3p1-8b-instruct");
+    expect(entry.tokens).toBe(120);
+    expect(entry.functionsMapped).toBe(3);
+    expect(entry.testsGenerated).toBe(2);
+    expect(entry.passingOnHead).toBe(4);
+    expect(entry.mutationScore).toBe(0.5);
+    expect(entry.droppedTests).toBe(1);
+    expect(Number.isNaN(Date.parse(entry.time))).toBe(false);
+  });
+
+  it("says mocked when a mocked run produced nothing", () => {
+    const entry = buildRunLogEntry(
+      {
+        ...BASE,
+        models: [],
+        summary: { generated: 0, passOnHead: 0, dropped: 0, mocked: true },
+        mutantVerdicts: [],
+      },
+      2,
+    );
+
+    expect(entry.model).toBe("mocked");
+    expect(entry.mutationScore).toBeNull();
+    expect(entry.functionsMapped).toBe(2);
+  });
+
+  it("is one JSON line", () => {
+    const line = runLogLine(buildRunLogEntry(BASE, 1));
+
+    expect(line).not.toContain("\n");
+    expect(JSON.parse(line)).toMatchObject({
+      model: "accounts/fireworks/models/llama-v3p1-8b-instruct",
+      functionsMapped: 1,
+    });
+  });
+});

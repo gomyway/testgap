@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 // src/cli.ts
-import { readFileSync as readFileSync6, realpathSync, rmSync as rmSync5, writeFileSync as writeFileSync4 } from "fs";
+import { appendFileSync, readFileSync as readFileSync6, realpathSync, rmSync as rmSync5, writeFileSync as writeFileSync4 } from "fs";
 import { dirname as dirname5, join as join9, resolve } from "path";
 import { fileURLToPath as fileURLToPath2, pathToFileURL } from "url";
 
@@ -929,6 +929,31 @@ function estimateCost(model, usage) {
   return { usd, price, label: PRICE_LABEL };
 }
 
+// src/runlog.ts
+function mutationScore(verdicts) {
+  if (verdicts.length === 0) {
+    return null;
+  }
+  const killed = verdicts.filter((verdict) => verdict.state === "KILLED").length;
+  return Math.round(killed / verdicts.length * 1e3) / 1e3;
+}
+function buildRunLogEntry(source, functionsMapped) {
+  const model = source.summary.generated === 0 ? source.summary.mocked ? "mocked" : null : source.models[0] ?? (source.summary.mocked ? "mocked" : null);
+  return {
+    time: (/* @__PURE__ */ new Date()).toISOString(),
+    model,
+    tokens: source.usage.totalTokens,
+    functionsMapped,
+    testsGenerated: source.summary.generated,
+    passingOnHead: source.summary.passOnHead,
+    mutationScore: mutationScore(source.mutantVerdicts),
+    droppedTests: source.summary.dropped
+  };
+}
+function runLogLine(entry2) {
+  return JSON.stringify(entry2);
+}
+
 // src/report.ts
 var REPORT_MARKER = "testgap";
 var TOOL_ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -976,7 +1001,21 @@ function buildReportData(facts) {
     costUsd: totalCost(facts.usageByModel),
     costLabel: PRICE_LABEL,
     durationMs: facts.durationMs,
-    version: packageVersion()
+    version: packageVersion(),
+    runLog: buildRunLogEntry(
+      {
+        models: facts.models,
+        usage: facts.usage,
+        summary: {
+          generated: facts.generated,
+          passOnHead: facts.passOnHead,
+          dropped: facts.dropped,
+          mocked: facts.mocked
+        },
+        mutantVerdicts: facts.mutantVerdicts
+      },
+      facts.functionsMapped
+    )
   };
 }
 function summaryLine(summary) {
@@ -1066,6 +1105,7 @@ function renderJson(data) {
       droppedTests: data.droppedTests,
       headResults: data.headResults,
       mutantVerdicts: data.mutantVerdicts,
+      runLog: data.runLog,
       models: data.models,
       usage: data.usage,
       costUsd: data.costUsd,
@@ -2046,6 +2086,27 @@ async function runCommand(command, options, root, diffText) {
           }
         }
       }
+      const data = buildReportData({
+        generated: report.generated.length,
+        passOnHead: runReport.passed,
+        functionsMapped: functions.length,
+        verifiedTests,
+        dropped,
+        failedBaseline,
+        droppedTests,
+        mocked,
+        models: report.models.length > 0 ? report.models : [options.model ?? modelId()],
+        usageByModel: report.models.length > 0 ? report.usageByModel : {},
+        usage: report.usage,
+        durationMs: Date.now() - runStarted,
+        headResults: runReport.results.map((test) => ({
+          file: test.file,
+          name: test.name,
+          status: test.status,
+          durationMs: test.durationMs
+        })),
+        mutantVerdicts
+      });
       if (options.format === null) {
         const suffix = mocked ? " (mocked)" : "";
         const headSummary = `${report.generated.length} generated, ${runReport.passed} pass on head`;
@@ -2064,28 +2125,9 @@ async function runCommand(command, options, root, diffText) {
         if (options.noMutate) {
           process.stdout.write("mutation stage skipped (--no-mutate)\n");
         }
+        process.stdout.write(`${runLogLine(data.runLog)}
+`);
       } else {
-        const models = report.models.length > 0 ? report.models : [options.model ?? modelId()];
-        const data = buildReportData({
-          generated: report.generated.length,
-          passOnHead: runReport.passed,
-          verifiedTests,
-          dropped,
-          failedBaseline,
-          droppedTests,
-          mocked,
-          models,
-          usageByModel: report.models.length > 0 ? report.usageByModel : {},
-          usage: report.usage,
-          durationMs: Date.now() - runStarted,
-          headResults: runReport.results.map((test) => ({
-            file: test.file,
-            name: test.name,
-            status: test.status,
-            durationMs: test.durationMs
-          })),
-          mutantVerdicts
-        });
         const text = renderReport(data, options.format);
         if (options.out === null) {
           process.stdout.write(text.endsWith("\n") ? text : `${text}
@@ -2093,6 +2135,11 @@ async function runCommand(command, options, root, diffText) {
         } else {
           writeFileSync4(resolve(options.out), text);
         }
+      }
+      const runLogTarget = process.env["TESTGAP_RUN_LOG"];
+      if (runLogTarget !== void 0 && runLogTarget.length > 0) {
+        appendFileSync(runLogTarget, `${runLogLine(data.runLog)}
+`);
       }
       return runReport.ok && report.failures.length === 0 && failedBaseline === 0 ? 0 : 1;
     } finally {
