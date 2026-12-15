@@ -26,7 +26,7 @@
     "test": "vitest run",
     "lint": "tsc --noEmit -p tsconfig.json",
     "predemo": "npm run build",
-    "demo": "d=$(mktemp -d) && bash scripts/fixture-repo.sh \"$d/repo\" && node dist/cli.js run --root \"$d/repo\" --base HEAD~1 --mock fixtures/mock/generate-responses.json; status=$?; rm -rf \"$d\"; exit $status"
+    "demo": "d=$(mktemp -d) && bash scripts/fixture-repo.sh \"$d/repo\" && TESTGAP_ALLOW_UNSANDBOXED_TESTS=1 node dist/cli.js run --root \"$d/repo\" --base HEAD~1 --mock fixtures/mock/generate-responses.json; status=$?; rm -rf \"$d\"; exit $status"
   },
   "dependencies": {
     "typescript": "^5.7.2",
