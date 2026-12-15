@@ -1,0 +1,237 @@
+/**
+ * Maps changed line ranges onto the exported functions they touch.
+ *
+ * Uses the TypeScript compiler API so the mapping follows real syntax rather
+ * than regular expressions. Recognised declarations:
+ *
+ * - `export function name(...)`            -> kind "function"
+ * - `export const name = (...) => ...`     -> kind "arrow"
+ * - `export class C { name(...) {} }`      -> kind "method"
+ *
+ * Only exported declarations are reported: a test can only exercise what its
+ * module exposes, so non-exported helpers are not candidate gaps.
+ */
+
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import * as ts from "typescript";
+import type { DiffFile, LineRange } from "./diff.js";
+
+/** How a changed function was declared. */
+export type FunctionKind = "function" | "arrow" | "method";
+
+/** A function touched by the diff. */
+export interface ChangedFunction {
+  /** Stable identifier, `<file>#<name>` (methods use `<file>#<Class>.<name>`). */
+  readonly id: string;
+  /** Path relative to the analysed root, e.g. `src/price.ts`. */
+  readonly file: string;
+  /** Declared name. */
+  readonly name: string;
+  readonly kind: FunctionKind;
+  /** Owning class for methods, otherwise `null`. */
+  readonly className: string | null;
+  /** First line of the declaration, 1-based. */
+  readonly startLine: number;
+  /** Last line of the declaration, 1-based. */
+  readonly endLine: number;
+}
+
+const SOURCE_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts"] as const;
+const TEST_FILE = /\.(test|spec)\.(ts|tsx|mts|cts)$/;
+
+/** Whether a path looks like a test file. */
+export function isTestFile(path: string): boolean {
+  return TEST_FILE.test(path);
+}
+
+/** Whether a path is a TypeScript source file. */
+export function isSourceFile(path: string): boolean {
+  return SOURCE_EXTENSIONS.some((extension) => path.endsWith(extension));
+}
+
+function hasExportModifier(node: ts.Node): boolean {
+  return (
+    ts.canHaveModifiers(node) &&
+    (ts.getModifiers(node) ?? []).some(
+      (modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword,
+    )
+  );
+}
+
+function lineOf(sourceFile: ts.SourceFile, position: number): number {
+  return sourceFile.getLineAndCharacterOfPosition(position).line + 1;
+}
+
+function spanOf(
+  sourceFile: ts.SourceFile,
+  node: ts.Node,
+): { startLine: number; endLine: number } {
+  const start = node.getStart(sourceFile);
+  const end = Math.max(start, node.getEnd() - 1);
+  return {
+    startLine: lineOf(sourceFile, start),
+    endLine: lineOf(sourceFile, end),
+  };
+}
+
+function makeFunction(
+  file: string,
+  sourceFile: ts.SourceFile,
+  node: ts.Node,
+  name: string,
+  kind: FunctionKind,
+  className: string | null,
+): ChangedFunction {
+  const span = spanOf(sourceFile, node);
+  const qualified = className === null ? name : `${className}.${name}`;
+  return {
+    id: `${file}#${qualified}`,
+    file,
+    name,
+    kind,
+    className,
+    startLine: span.startLine,
+    endLine: span.endLine,
+  };
+}
+
+function collectFromStatement(
+  file: string,
+  sourceFile: ts.SourceFile,
+  statement: ts.Statement,
+  out: ChangedFunction[],
+): void {
+  if (ts.isFunctionDeclaration(statement)) {
+    if (
+      statement.name !== undefined &&
+      statement.body !== undefined &&
+      hasExportModifier(statement)
+    ) {
+      out.push(
+        makeFunction(file, sourceFile, statement, statement.name.text, "function", null),
+      );
+    }
+    return;
+  }
+
+  if (ts.isVariableStatement(statement)) {
+    if (!hasExportModifier(statement)) {
+      return;
+    }
+    for (const declaration of statement.declarationList.declarations) {
+      const initializer = declaration.initializer;
+      if (
+        initializer !== undefined &&
+        (ts.isArrowFunction(initializer) ||
+          ts.isFunctionExpression(initializer)) &&
+        ts.isIdentifier(declaration.name)
+      ) {
+        out.push(
+          makeFunction(
+            file,
+            sourceFile,
+            declaration,
+            declaration.name.text,
+            "arrow",
+            null,
+          ),
+        );
+      }
+    }
+    return;
+  }
+
+  if (ts.isClassDeclaration(statement) && hasExportModifier(statement)) {
+    const className = statement.name?.text ?? "default";
+    for (const member of statement.members) {
+      if (
+        ts.isMethodDeclaration(member) &&
+        member.body !== undefined &&
+        !ts.isPrivateIdentifier(member.name) &&
+        (ts.isIdentifier(member.name) || ts.isStringLiteral(member.name))
+      ) {
+        out.push(
+          makeFunction(
+            file,
+            sourceFile,
+            member,
+            member.name.text,
+            "method",
+            className,
+          ),
+        );
+      }
+    }
+  }
+}
+
+/** Extracts every exported function-like declaration from a source string. */
+export function extractFunctions(
+  file: string,
+  source: string,
+): ChangedFunction[] {
+  const sourceFile = ts.createSourceFile(
+    file,
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS,
+  );
+  const out: ChangedFunction[] = [];
+  for (const statement of sourceFile.statements) {
+    collectFromStatement(file, sourceFile, statement, out);
+  }
+  return out;
+}
+
+/** Whether a function's line span overlaps any of the given ranges. */
+export function intersectsRanges(
+  func: ChangedFunction,
+  ranges: readonly LineRange[],
+): boolean {
+  return ranges.some(
+    (range) => range.start <= func.endLine && func.startLine <= range.end,
+  );
+}
+
+/**
+ * Returns the exported functions the diff touches, read from the new side of
+ * each changed file under `root`.
+ *
+ * Test files are skipped: they are the thing doing the testing. For a hunk
+ * that only deletes lines the new side has no added range to anchor on, so the
+ * removed range is used instead, which is close enough for deletion-only
+ * edits inside a function body.
+ */
+export function changedFunctions(
+  root: string,
+  diff: readonly DiffFile[],
+): ChangedFunction[] {
+  const found: ChangedFunction[] = [];
+  for (const file of diff) {
+    const path = file.newPath;
+    if (path === null || !isSourceFile(path) || isTestFile(path)) {
+      continue;
+    }
+    const ranges =
+      file.addedRanges.length > 0 ? file.addedRanges : file.removedRanges;
+    if (ranges.length === 0) {
+      continue;
+    }
+    let source: string;
+    try {
+      source = readFileSync(join(root, path), "utf8");
+    } catch {
+      continue;
+    }
+    for (const func of extractFunctions(path, source)) {
+      if (intersectsRanges(func, ranges)) {
+        found.push(func);
+      }
+    }
+  }
+  return found.sort(
+    (a, b) => a.file.localeCompare(b.file) || a.startLine - b.startLine,
+  );
+}

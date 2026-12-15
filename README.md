@@ -26,6 +26,16 @@ npm test
 build` type-checks and emits JavaScript to `dist/`. `npm run lint` type-checks
 without emitting.
 
+## Usage
+
+```sh
+# list the exported functions a diff touches, as JSON
+npx tsx src/cli.ts functions --diff fixtures/basic/pr.diff --root fixtures/basic/head
+
+# summarise how many of them no test imports and calls
+npx tsx src/cli.ts analyze --diff fixtures/basic/pr.diff --root fixtures/basic/head
+```
+
 ## Layout
 
 - `src/` — library code (ESM, strict TypeScript)
