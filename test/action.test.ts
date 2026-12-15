@@ -38,6 +38,8 @@ const REPORT_JSON = JSON.stringify(
     failedBaseline: 0,
     mocked: true,
     models: ["accounts/fireworks/models/fixture-reported"],
+    providerModels: ["accounts/fireworks/models/fixture-reported"],
+    truncated: 0,
     usageByModel: {
       "accounts/fireworks/models/fixture-reported": {
         promptTokens: 10,

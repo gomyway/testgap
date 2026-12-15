@@ -65,6 +65,7 @@ function validTestFor(name: string, specifier: string): string {
 
 function mockChat(
   build: (callIndex: number, prompt: string) => string,
+  finishReason: string | null = "stop",
 ): (options: ChatOptions) => Promise<LlmResult> {
   let calls = 0;
   return async (options: ChatOptions) => {
@@ -76,6 +77,7 @@ function mockChat(
       model: "mock-model",
       usage: { promptTokens: 1, completionTokens: 1, totalTokens: 2 },
       ms: 0,
+      finishReason,
     };
   };
 }
@@ -274,7 +276,38 @@ describe("generateTests", () => {
 
       expect(report.generated).toEqual([]);
       expect(report.failures).toHaveLength(1);
+      expect(report.failures[0]?.reason).toBe("compile");
       expect(report.failures[0]?.error).toMatch(/TS\d+/);
+      expect(existsSync(join(root, ".testgap/add.testgap.test.ts"))).toBe(false);
+    },
+    60_000,
+  );
+
+  it(
+    "reports a truncated response with its own reason and keeps model and usage",
+    async () => {
+      const source =
+        "export function add(a: number, b: number): number {\n  return a + b;\n}\n";
+      const root = makeRoot({ "src/alpha.ts": source });
+      const [func] = extractFunctions("src/alpha.ts", source);
+      expect(func).toBeDefined();
+      let seenMaxTokens: number | undefined;
+
+      const chat = mockChat(() => "import { it } from \"vitest\";\n", "length");
+      const report = await generateTests(root, [func as ChangedFunction], {
+        chat: async (options) => {
+          seenMaxTokens = options.maxTokens;
+          return chat(options);
+        },
+      });
+
+      expect(report.generated).toEqual([]);
+      expect(report.failures).toHaveLength(1);
+      expect(report.failures[0]?.reason).toBe("truncated");
+      expect(report.failures[0]?.error).toContain("truncated");
+      expect(report.models).toEqual(["mock-model"]);
+      expect(report.usage.totalTokens).toBe(2);
+      expect(seenMaxTokens).toBeGreaterThanOrEqual(4096);
       expect(existsSync(join(root, ".testgap/add.testgap.test.ts"))).toBe(false);
     },
     60_000,

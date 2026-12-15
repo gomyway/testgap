@@ -59,6 +59,7 @@ interface Options {
   readonly mock: string | null;
   readonly baseUrl: string | null;
   readonly model: string | null;
+  readonly maxTokens: number | null;
   readonly noMutate: boolean;
   readonly format: ReportFormat | null;
   readonly out: string | null;
@@ -87,6 +88,7 @@ Options:
   --format <md|json>    render a report instead of the line output (run)
   --out <path>          write the report to a file (requires --format)
   --model <id>          model id override
+  --max-tokens <n>      generation token budget (default 4096; also TESTGAP_MAX_TOKENS)
   --base-url <url>      API base URL override
   --no-mutate           skip the mutation stage (run)
   --help                show this help
@@ -110,6 +112,7 @@ function parseArgs(argv: readonly string[]): {
   let mock: string | null = null;
   let baseUrl: string | null = null;
   let model: string | null = null;
+  let maxTokensValue: number | null = null;
   let noMutate = false;
   let format: ReportFormat | null = null;
   let out: string | null = null;
@@ -152,6 +155,13 @@ function parseArgs(argv: readonly string[]): {
     } else if (arg === "--model") {
       model = valueOf(index, "--model");
       index += 1;
+    } else if (arg === "--max-tokens") {
+      const value = Number(valueOf(index, "--max-tokens"));
+      if (!Number.isInteger(value) || value <= 0) {
+        throw new Error("--max-tokens must be a positive integer");
+      }
+      maxTokensValue = value;
+      index += 1;
     } else if (arg === "--no-mutate") {
       noMutate = true;
     } else if (arg === "--format") {
@@ -180,6 +190,7 @@ function parseArgs(argv: readonly string[]): {
       mock,
       baseUrl,
       model,
+      maxTokens: maxTokensValue,
       noMutate,
       format,
       out,
@@ -232,6 +243,7 @@ async function scriptedChat(path: string): Promise<GenerateChat> {
       model: "scripted-mock",
       usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
       ms: 0,
+      finishReason: "stop",
     };
   };
 }
@@ -389,6 +401,7 @@ async function runCommand(
   const generateOptions = {
     ...(chat === undefined ? {} : { chat }),
     ...(options.model === null ? {} : { model: options.model }),
+    ...(options.maxTokens === null ? {} : { maxTokens: options.maxTokens }),
   };
 
   if (command === "generate") {
@@ -399,7 +412,9 @@ async function runCommand(
       );
     }
     for (const failure of report.failures) {
-      process.stderr.write(`failed ${failure.func.id}: ${failure.error}\n`);
+      process.stderr.write(
+        `failed ${failure.func.id} [${failure.reason}]: ${failure.error}\n`,
+      );
     }
     const suffix = mocked ? " (mocked)" : "";
     process.stdout.write(
@@ -444,7 +459,9 @@ async function runCommand(
         }
       }
       for (const failure of report.failures) {
-        process.stderr.write(`failed ${failure.func.id}: ${failure.error}\n`);
+        process.stderr.write(
+          `failed ${failure.func.id} [${failure.reason}]: ${failure.error}\n`,
+        );
       }
 
       const files = report.generated.map((entry) => entry.path);
@@ -490,9 +507,15 @@ async function runCommand(
         droppedTests.push({
           functionId: failure.func.id,
           testFile: "",
-          reason: `generation failed: ${failure.error.slice(0, 300)}`,
+          reason:
+            failure.reason === "truncated"
+              ? `truncated: ${failure.error.slice(0, 300)}`
+              : `generation failed (${failure.reason}): ${failure.error.slice(0, 300)}`,
         });
       }
+      const truncated = report.failures.filter(
+        (failure) => failure.reason === "truncated",
+      ).length;
       const mutantVerdicts: MutantVerdict[] = [];
       if (!options.noMutate && report.generated.length > 0) {
         const entries = report.generated.map((entry) => ({
@@ -588,6 +611,8 @@ async function runCommand(
         mocked,
         models:
           report.models.length > 0 ? report.models : [options.model ?? modelId()],
+        providerModels: report.models,
+        truncated,
         usageByModel: report.models.length > 0 ? report.usageByModel : {},
         usage: report.usage,
         durationMs: Date.now() - runStarted,

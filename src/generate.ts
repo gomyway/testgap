@@ -21,6 +21,7 @@ import * as ts from "typescript";
 import type { ChangedFunction } from "./functions.js";
 import type { ChatMessage, ChatOptions, LlmResult, LlmUsage } from "./llm.js";
 import { chatComplete } from "./llm.js";
+import { maxTokens } from "./config.js";
 import { findTestFiles } from "./untested.js";
 
 /** How the generator talks to a model; injectable for tests and mocks. */
@@ -44,9 +45,13 @@ export interface GeneratedTest {
   readonly attempts: number;
 }
 
+/** Why generation did not produce a test for a function. */
+export type GenerateFailureReason = "truncated" | "compile" | "model";
+
 /** One function for which no type-checking test could be produced. */
 export interface GenerateFailure {
   readonly func: ChangedFunction;
+  readonly reason: GenerateFailureReason;
   readonly error: string;
 }
 
@@ -372,6 +377,7 @@ export async function generateTests(
     } catch (error) {
       failures.push({
         func,
+        reason: "model",
         error: `cannot read ${func.file}: ${(error as Error).message}`,
       });
       continue;
@@ -387,17 +393,22 @@ export async function generateTests(
 
     let lastErrors: string[] = [];
     let done = false;
+    let truncated = false;
     for (let attempt = 1; attempt <= MAX_ATTEMPTS && !done; attempt += 1) {
       let answer: LlmResult;
       try {
         answer = await chat({
           messages,
-          maxTokens: options.maxTokens ?? 1_024,
+          maxTokens: options.maxTokens ?? maxTokens(),
           temperature: 0,
           ...(options.model === undefined ? {} : { model: options.model }),
         });
       } catch (error) {
-        failures.push({ func, error: (error as Error).message });
+        failures.push({
+          func,
+          reason: "model",
+          error: (error as Error).message,
+        });
         break;
       }
       usage = {
@@ -420,6 +431,14 @@ export async function generateTests(
         totalTokens: previous.totalTokens + answer.usage.totalTokens,
       };
 
+      if (answer.finishReason === "length") {
+        // The output was cut off at the token budget even after the transport
+        // retried once with double the budget. This is neither a compile nor a
+        // test failure, so it gets its own reason.
+        truncated = true;
+        break;
+      }
+
       const source = stripFences(answer.text);
       const absolute = join(root, testPath);
       mkdirSync(dirname(absolute), { recursive: true });
@@ -441,10 +460,20 @@ export async function generateTests(
 
     if (!done) {
       rmSync(join(root, testPath), { force: true });
-      failures.push({
-        func,
-        error: lastErrors.join("\n") || "no output produced",
-      });
+      if (truncated) {
+        failures.push({
+          func,
+          reason: "truncated",
+          error:
+            "response truncated: output hit the token budget even after one doubled-budget retry",
+        });
+      } else {
+        failures.push({
+          func,
+          reason: "compile",
+          error: lastErrors.join("\n") || "no output produced",
+        });
+      }
     }
   }
 

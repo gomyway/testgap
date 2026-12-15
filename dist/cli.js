@@ -331,6 +331,11 @@ function modelId() {
   const configured = process.env["TESTGAP_MODEL"];
   return configured !== void 0 && configured.length > 0 ? configured : DEFAULT_MODEL;
 }
+var DEFAULT_MAX_TOKENS = 4096;
+function maxTokens() {
+  const configured = Number(process.env["TESTGAP_MAX_TOKENS"]);
+  return Number.isInteger(configured) && configured > 0 ? configured : DEFAULT_MAX_TOKENS;
+}
 
 // src/llm.ts
 var LlmError = class extends Error {
@@ -372,14 +377,16 @@ async function chatComplete(options) {
   const model = options.model ?? modelId();
   const maxRetries = options.maxRetries ?? 3;
   const sleep = options.sleep ?? ((ms) => new Promise((resolve2) => setTimeout(resolve2, ms)));
-  const body = JSON.stringify({
-    model,
-    messages: options.messages,
-    max_tokens: options.maxTokens ?? 256,
-    temperature: options.temperature ?? 0
-  });
+  let currentMaxTokens = options.maxTokens ?? 256;
+  let lengthRetried = false;
   const started = Date.now();
   for (let attempt = 0; ; attempt += 1) {
+    const body = JSON.stringify({
+      model,
+      messages: options.messages,
+      max_tokens: currentMaxTokens,
+      temperature: options.temperature ?? 0
+    });
     const response = await doFetch(url, {
       method: "POST",
       headers: {
@@ -391,11 +398,18 @@ async function chatComplete(options) {
     if (response.ok) {
       const data = await response.json();
       const text = data.choices?.[0]?.message?.content ?? "";
+      const finishReason = data.choices?.[0]?.finish_reason ?? null;
+      if (finishReason === "length" && !lengthRetried) {
+        lengthRetried = true;
+        currentMaxTokens *= 2;
+        continue;
+      }
       return {
         text,
         model: data.model ?? model,
         usage: readUsage(data),
-        ms: Date.now() - started
+        ms: Date.now() - started,
+        finishReason
       };
     }
     const status = response.status;
@@ -770,6 +784,7 @@ async function generateTests(root, functions, options = {}) {
     } catch (error) {
       failures.push({
         func,
+        reason: "model",
         error: `cannot read ${func.file}: ${error.message}`
       });
       continue;
@@ -783,17 +798,22 @@ async function generateTests(root, functions, options = {}) {
     );
     let lastErrors = [];
     let done = false;
+    let truncated = false;
     for (let attempt = 1; attempt <= MAX_ATTEMPTS && !done; attempt += 1) {
       let answer;
       try {
         answer = await chat({
           messages,
-          maxTokens: options.maxTokens ?? 1024,
+          maxTokens: options.maxTokens ?? maxTokens(),
           temperature: 0,
           ...options.model === void 0 ? {} : { model: options.model }
         });
       } catch (error) {
-        failures.push({ func, error: error.message });
+        failures.push({
+          func,
+          reason: "model",
+          error: error.message
+        });
         break;
       }
       usage = {
@@ -814,6 +834,10 @@ async function generateTests(root, functions, options = {}) {
         completionTokens: previous.completionTokens + answer.usage.completionTokens,
         totalTokens: previous.totalTokens + answer.usage.totalTokens
       };
+      if (answer.finishReason === "length") {
+        truncated = true;
+        break;
+      }
       const source = stripFences(answer.text);
       const absolute = join3(root, testPath);
       mkdirSync(dirname2(absolute), { recursive: true });
@@ -834,10 +858,19 @@ async function generateTests(root, functions, options = {}) {
     }
     if (!done) {
       rmSync(join3(root, testPath), { force: true });
-      failures.push({
-        func,
-        error: lastErrors.join("\n") || "no output produced"
-      });
+      if (truncated) {
+        failures.push({
+          func,
+          reason: "truncated",
+          error: "response truncated: output hit the token budget even after one doubled-budget retry"
+        });
+      } else {
+        failures.push({
+          func,
+          reason: "compile",
+          error: lastErrors.join("\n") || "no output produced"
+        });
+      }
     }
   }
   return {
@@ -938,7 +971,7 @@ function mutationScore(verdicts) {
   return Math.round(killed / verdicts.length * 1e3) / 1e3;
 }
 function buildRunLogEntry(source, functionsMapped) {
-  const model = source.summary.generated === 0 ? source.summary.mocked ? "mocked" : null : source.models[0] ?? (source.summary.mocked ? "mocked" : null);
+  const model = source.models[0] ?? (source.summary.mocked ? "mocked" : null);
   return {
     time: (/* @__PURE__ */ new Date()).toISOString(),
     model,
@@ -947,7 +980,8 @@ function buildRunLogEntry(source, functionsMapped) {
     testsGenerated: source.summary.generated,
     passingOnHead: source.summary.passOnHead,
     mutationScore: mutationScore(source.mutantVerdicts),
-    droppedTests: source.summary.dropped
+    droppedTests: source.summary.dropped,
+    truncated: source.truncated
   };
 }
 function runLogLine(entry2) {
@@ -1004,7 +1038,7 @@ function buildReportData(facts) {
     version: packageVersion(),
     runLog: buildRunLogEntry(
       {
-        models: facts.models,
+        models: facts.providerModels,
         usage: facts.usage,
         summary: {
           generated: facts.generated,
@@ -1012,7 +1046,8 @@ function buildReportData(facts) {
           dropped: facts.dropped,
           mocked: facts.mocked
         },
-        mutantVerdicts: facts.mutantVerdicts
+        mutantVerdicts: facts.mutantVerdicts,
+        truncated: facts.truncated
       },
       facts.functionsMapped
     )
@@ -1653,6 +1688,7 @@ Options:
   --format <md|json>    render a report instead of the line output (run)
   --out <path>          write the report to a file (requires --format)
   --model <id>          model id override
+  --max-tokens <n>      generation token budget (default 4096; also TESTGAP_MAX_TOKENS)
   --base-url <url>      API base URL override
   --no-mutate           skip the mutation stage (run)
   --help                show this help
@@ -1672,6 +1708,7 @@ function parseArgs(argv) {
   let mock = null;
   let baseUrl = null;
   let model = null;
+  let maxTokensValue = null;
   let noMutate = false;
   let format = null;
   let out = null;
@@ -1712,6 +1749,13 @@ function parseArgs(argv) {
     } else if (arg === "--model") {
       model = valueOf(index, "--model");
       index += 1;
+    } else if (arg === "--max-tokens") {
+      const value = Number(valueOf(index, "--max-tokens"));
+      if (!Number.isInteger(value) || value <= 0) {
+        throw new Error("--max-tokens must be a positive integer");
+      }
+      maxTokensValue = value;
+      index += 1;
     } else if (arg === "--no-mutate") {
       noMutate = true;
     } else if (arg === "--format") {
@@ -1739,6 +1783,7 @@ function parseArgs(argv) {
       mock,
       baseUrl,
       model,
+      maxTokens: maxTokensValue,
       noMutate,
       format,
       out
@@ -1785,7 +1830,8 @@ async function scriptedChat(path) {
       text: respond(prompt),
       model: "scripted-mock",
       usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
-      ms: 0
+      ms: 0,
+      finishReason: "stop"
     };
   };
 }
@@ -1909,7 +1955,8 @@ async function runCommand(command, options, root, diffText) {
   const { chat, mocked } = await makeChat(options);
   const generateOptions = {
     ...chat === void 0 ? {} : { chat },
-    ...options.model === null ? {} : { model: options.model }
+    ...options.model === null ? {} : { model: options.model },
+    ...options.maxTokens === null ? {} : { maxTokens: options.maxTokens }
   };
   if (command === "generate") {
     const report = await generateTests(root, targets, generateOptions);
@@ -1920,8 +1967,10 @@ async function runCommand(command, options, root, diffText) {
       );
     }
     for (const failure of report.failures) {
-      process.stderr.write(`failed ${failure.func.id}: ${failure.error}
-`);
+      process.stderr.write(
+        `failed ${failure.func.id} [${failure.reason}]: ${failure.error}
+`
+      );
     }
     const suffix = mocked ? " (mocked)" : "";
     process.stdout.write(
@@ -1963,8 +2012,10 @@ async function runCommand(command, options, root, diffText) {
         }
       }
       for (const failure of report.failures) {
-        process.stderr.write(`failed ${failure.func.id}: ${failure.error}
-`);
+        process.stderr.write(
+          `failed ${failure.func.id} [${failure.reason}]: ${failure.error}
+`
+        );
       }
       const files = report.generated.map((entry2) => entry2.path);
       const runReport = files.length > 0 ? runInWorkspace(workspace, files, runOptions) : {
@@ -2008,9 +2059,12 @@ async function runCommand(command, options, root, diffText) {
         droppedTests.push({
           functionId: failure.func.id,
           testFile: "",
-          reason: `generation failed: ${failure.error.slice(0, 300)}`
+          reason: failure.reason === "truncated" ? `truncated: ${failure.error.slice(0, 300)}` : `generation failed (${failure.reason}): ${failure.error.slice(0, 300)}`
         });
       }
+      const truncated = report.failures.filter(
+        (failure) => failure.reason === "truncated"
+      ).length;
       const mutantVerdicts = [];
       if (!options.noMutate && report.generated.length > 0) {
         const entries = report.generated.map((entry2) => ({
@@ -2096,6 +2150,8 @@ async function runCommand(command, options, root, diffText) {
         droppedTests,
         mocked,
         models: report.models.length > 0 ? report.models : [options.model ?? modelId()],
+        providerModels: report.models,
+        truncated,
         usageByModel: report.models.length > 0 ? report.usageByModel : {},
         usage: report.usage,
         durationMs: Date.now() - runStarted,

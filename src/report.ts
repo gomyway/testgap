@@ -109,6 +109,10 @@ export interface ReportFacts {
   readonly droppedTests: readonly DroppedTest[];
   readonly mocked: boolean;
   readonly models: readonly string[];
+  /** Model ids the provider reported in its responses, in first-seen order. */
+  readonly providerModels: readonly string[];
+  /** Functions whose generation failed because the output was truncated. */
+  readonly truncated: number;
   /** Token usage per model actually reported by the provider. */
   readonly usageByModel: Readonly<Record<string, LlmUsage>>;
   readonly usage: LlmUsage;
@@ -172,7 +176,7 @@ export function buildReportData(facts: ReportFacts): ReportData {
     version: packageVersion(),
     runLog: buildRunLogEntry(
       {
-        models: facts.models,
+        models: facts.providerModels,
         usage: facts.usage,
         summary: {
           generated: facts.generated,
@@ -181,6 +185,7 @@ export function buildReportData(facts: ReportFacts): ReportData {
           mocked: facts.mocked,
         },
         mutantVerdicts: facts.mutantVerdicts,
+        truncated: facts.truncated,
       },
       facts.functionsMapped,
     ),

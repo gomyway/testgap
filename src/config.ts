@@ -15,3 +15,19 @@ export function modelId(): string {
     ? configured
     : DEFAULT_MODEL;
 }
+
+/**
+ * Default output budget for one generation call.
+ *
+ * Routed models can spend part of the budget on reasoning tokens, so the
+ * budget is generous enough for the test file itself plus that overhead.
+ */
+export const DEFAULT_MAX_TOKENS = 4096;
+
+/** Resolves the generation token budget for this run. */
+export function maxTokens(): number {
+  const configured = Number(process.env["TESTGAP_MAX_TOKENS"]);
+  return Number.isInteger(configured) && configured > 0
+    ? configured
+    : DEFAULT_MAX_TOKENS;
+}

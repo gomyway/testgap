@@ -33,6 +33,11 @@ export interface LlmResult {
   readonly usage: LlmUsage;
   /** Wall-clock duration of the call, including retries, in milliseconds. */
   readonly ms: number;
+  /**
+   * `finish_reason` from the response; `length` means the output was cut off
+   * at the token budget (the call already retried once with double budget).
+   */
+  readonly finishReason: string | null;
 }
 
 /** Options for one completion request. */
@@ -87,6 +92,7 @@ interface ChatCompletionResponse {
   readonly model?: string;
   readonly choices?: readonly {
     readonly message?: { readonly content?: string };
+    readonly finish_reason?: string;
   }[];
   readonly usage?: {
     readonly prompt_tokens?: number;
@@ -131,15 +137,17 @@ export async function chatComplete(options: ChatOptions): Promise<LlmResult> {
     options.sleep ??
     ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
 
-  const body = JSON.stringify({
-    model,
-    messages: options.messages,
-    max_tokens: options.maxTokens ?? 256,
-    temperature: options.temperature ?? 0,
-  });
+  let currentMaxTokens = options.maxTokens ?? 256;
+  let lengthRetried = false;
 
   const started = Date.now();
   for (let attempt = 0; ; attempt += 1) {
+    const body = JSON.stringify({
+      model,
+      messages: options.messages,
+      max_tokens: currentMaxTokens,
+      temperature: options.temperature ?? 0,
+    });
     const response = await doFetch(url, {
       method: "POST",
       headers: {
@@ -152,11 +160,20 @@ export async function chatComplete(options: ChatOptions): Promise<LlmResult> {
     if (response.ok) {
       const data = (await response.json()) as ChatCompletionResponse;
       const text = data.choices?.[0]?.message?.content ?? "";
+      const finishReason = data.choices?.[0]?.finish_reason ?? null;
+      if (finishReason === "length" && !lengthRetried) {
+        // Output was cut off at the budget (reasoning tokens can consume part
+        // of it): retry once with double the budget.
+        lengthRetried = true;
+        currentMaxTokens *= 2;
+        continue;
+      }
       return {
         text,
         model: data.model ?? model,
         usage: readUsage(data),
         ms: Date.now() - started,
+        finishReason,
       };
     }
 

@@ -92,6 +92,18 @@ file, and no credential is stored in the repository. `--format md` or
 `--format json` renders a report instead of the line output, and `--out`
 writes it to a path.
 
+Generation options:
+
+- `--max-tokens <n>` sets the output token budget per generation call; the
+  default is 4096, and `TESTGAP_MAX_TOKENS` sets the same value from the
+  environment. Routed models can spend part of the budget on reasoning
+  tokens, so the budget is generous.
+- When a response still reports `finish_reason: length`, the client retries
+  once with double the budget; if the retry is also cut off, that function is
+  reported with the reason `truncated` (distinct from compile and test
+  failures) and counted in the run log.
+- `--model <id>` overrides the model for one run (see Model settings below).
+
 ### Local development
 
 ```sh

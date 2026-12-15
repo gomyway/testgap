@@ -16,6 +16,7 @@ const BASE: RunLogSource = {
     { state: "SURVIVED" },
     { state: "SURVIVED" },
   ],
+  truncated: 0,
 };
 
 describe("mutationScore", () => {
@@ -49,6 +50,7 @@ describe("buildRunLogEntry", () => {
         models: [],
         summary: { generated: 0, passOnHead: 0, dropped: 0, mocked: true },
         mutantVerdicts: [],
+        truncated: 0,
       },
       2,
     );
@@ -56,6 +58,25 @@ describe("buildRunLogEntry", () => {
     expect(entry.model).toBe("mocked");
     expect(entry.mutationScore).toBeNull();
     expect(entry.functionsMapped).toBe(2);
+  });
+
+  it("keeps the provider-reported model even when no test survived", () => {
+    const entry = buildRunLogEntry(
+      {
+        ...BASE,
+        models: ["accounts/fireworks/models/provider-reported"],
+        usage: { totalTokens: 321 },
+        summary: { generated: 0, passOnHead: 0, dropped: 1, mocked: false },
+        mutantVerdicts: [],
+        truncated: 1,
+      },
+      2,
+    );
+
+    expect(entry.model).toBe("accounts/fireworks/models/provider-reported");
+    expect(entry.tokens).toBe(321);
+    expect(entry.testsGenerated).toBe(0);
+    expect(entry.truncated).toBe(1);
   });
 
   it("is one JSON line", () => {

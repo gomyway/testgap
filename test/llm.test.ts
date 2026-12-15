@@ -142,6 +142,78 @@ describe("chatComplete", () => {
     expect(delays).toEqual([250, 500]);
   });
 
+  it("retries once with double the budget when finish_reason is length", async () => {
+    const budgets: number[] = [];
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        max_tokens: number;
+      };
+      budgets.push(body.max_tokens);
+      return budgets.length === 1
+        ? jsonResponse({
+            model: RESPONSE_BODY.model,
+            choices: [
+              {
+                message: { role: "assistant", content: "import {" },
+                finish_reason: "length",
+              },
+            ],
+            usage: { prompt_tokens: 10, completion_tokens: 16, total_tokens: 26 },
+          })
+        : jsonResponse({
+            model: RESPONSE_BODY.model,
+            choices: [
+              {
+                message: { role: "assistant", content: "import { it } from 'vitest';" },
+                finish_reason: "stop",
+              },
+            ],
+            usage: { prompt_tokens: 10, completion_tokens: 20, total_tokens: 30 },
+          });
+    });
+
+    const result = await chatComplete({
+      messages,
+      maxTokens: 1024,
+      fetchImpl: asFetch(fetchMock),
+      sleep: async () => {},
+    });
+
+    expect(budgets).toEqual([1024, 2048]);
+    expect(result.finishReason).toBe("stop");
+    expect(result.text).toContain("vitest");
+  });
+
+  it("returns finishReason length when the doubled budget is still truncated", async () => {
+    const budgets: number[] = [];
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        max_tokens: number;
+      };
+      budgets.push(body.max_tokens);
+      return jsonResponse({
+        model: RESPONSE_BODY.model,
+        choices: [
+          {
+            message: { role: "assistant", content: "import {" },
+            finish_reason: "length",
+          },
+        ],
+        usage: { prompt_tokens: 10, completion_tokens: 16, total_tokens: 26 },
+      });
+    });
+
+    const result = await chatComplete({
+      messages,
+      maxTokens: 1024,
+      fetchImpl: asFetch(fetchMock),
+      sleep: async () => {},
+    });
+
+    expect(budgets).toEqual([1024, 2048]);
+    expect(result.finishReason).toBe("length");
+  });
+
   it("does not retry a 400", async () => {
     const fetchMock = vi.fn(async () => jsonResponse({ error: "bad" }, 400));
 

@@ -14,6 +14,7 @@ interface VerdictLike {
 
 /** What a run produces, structurally (kept free of module cycles). */
 export interface RunLogSource {
+  /** Models the provider reported in its responses, in first-seen order. */
   readonly models: readonly string[];
   readonly usage: { readonly totalTokens: number };
   readonly summary: {
@@ -23,6 +24,8 @@ export interface RunLogSource {
     readonly mocked: boolean;
   };
   readonly mutantVerdicts: readonly VerdictLike[];
+  /** Functions whose generation failed because the output was truncated. */
+  readonly truncated: number;
 }
 
 /** The per-run record. */
@@ -36,6 +39,7 @@ export interface RunLogEntry {
   /** Killed mutants over evaluated mutants; null when nothing was mutated. */
   readonly mutationScore: number | null;
   readonly droppedTests: number;
+  readonly truncated: number;
 }
 
 /** Killed mutants over all evaluated mutants, or null when none ran. */
@@ -54,12 +58,10 @@ export function buildRunLogEntry(
   source: RunLogSource,
   functionsMapped: number,
 ): RunLogEntry {
+  // The provider-reported id stands even when no test survived; "mocked" only
+  // when a mocked run produced no response at all.
   const model =
-    source.summary.generated === 0
-      ? source.summary.mocked
-        ? "mocked"
-        : null
-      : (source.models[0] ?? (source.summary.mocked ? "mocked" : null));
+    source.models[0] ?? (source.summary.mocked ? "mocked" : null);
   return {
     time: new Date().toISOString(),
     model,
@@ -69,6 +71,7 @@ export function buildRunLogEntry(
     passingOnHead: source.summary.passOnHead,
     mutationScore: mutationScore(source.mutantVerdicts),
     droppedTests: source.summary.dropped,
+    truncated: source.truncated,
   };
 }
 
