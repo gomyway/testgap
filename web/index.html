@@ -111,10 +111,37 @@
       .hidden {
         display: none;
       }
+      .banner {
+        display: flex;
+        gap: 10px;
+        flex-wrap: wrap;
+        align-items: baseline;
+        background: #3d2f10;
+        border: 1px solid #7a5c1e;
+        color: #f2d492;
+        border-radius: 10px;
+        padding: 12px 16px;
+        margin-bottom: 18px;
+        font-size: 0.95rem;
+      }
+      .test-card {
+        border: 1px solid #232838;
+        border-radius: 8px;
+        padding: 12px 14px;
+        margin: 12px 0;
+      }
+      .test-card h3 {
+        margin: 0 0 6px;
+        font-size: 1rem;
+      }
     </style>
   </head>
   <body>
     <main>
+      <div id="banner" class="banner hidden" role="status">
+        <strong>Recorded run</strong>
+        <span id="banner-text"></span>
+      </div>
       <h1>TestGap demo</h1>
       <p class="lead">
         TestGap finds the TypeScript functions a pull request changed but left
@@ -166,8 +193,10 @@
         <h2 id="results-title">Report</h2>
         <p class="muted" id="results-summary"></p>
         <pre class="report" id="results-body"></pre>
+        <div id="recorded-report" class="hidden"></div>
       </section>
     </main>
+    <script src="./config.js"></script>
     <script src="./app.js" type="module"></script>
   </body>
 </html>

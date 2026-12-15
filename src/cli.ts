@@ -33,6 +33,7 @@ import {
   renderReport,
   type CaughtMutant,
   type DroppedTest,
+  type MutantVerdict,
   type ReportFormat,
   type VerifiedTest,
 } from "./report.js";
@@ -466,6 +467,7 @@ async function runCommand(
           reason: `generation failed: ${failure.error.slice(0, 300)}`,
         });
       }
+      const mutantVerdicts: MutantVerdict[] = [];
       if (!options.noMutate && report.generated.length > 0) {
         const entries = report.generated.map((entry) => ({
           func: entry.func,
@@ -476,6 +478,18 @@ async function runCommand(
         );
         const outcomes = verifyInWorkspace(workspace, entries, runOptions);
         for (const outcome of outcomes) {
+          for (const mutant of outcome.mutants) {
+            mutantVerdicts.push({
+              mutantId: mutant.id,
+              description: mutant.description,
+              state: outcome.killed.includes(mutant.id)
+                ? "KILLED"
+                : outcome.survived.includes(mutant.id)
+                  ? "SURVIVED"
+                  : "ERROR",
+              line: mutant.line,
+            });
+          }
           const describe = (id: string): CaughtMutant => {
             const mutant = outcome.mutants.find(
               (candidate) => candidate.id === id,
@@ -573,6 +587,13 @@ async function runCommand(
             report.models.length > 0 ? report.usageByModel : {},
           usage: report.usage,
           durationMs: Date.now() - runStarted,
+          headResults: runReport.results.map((test) => ({
+            file: test.file,
+            name: test.name,
+            status: test.status,
+            durationMs: test.durationMs,
+          })),
+          mutantVerdicts,
         });
         const text = renderReport(data, options.format);
         if (options.out === null) {

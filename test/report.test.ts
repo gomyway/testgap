@@ -25,12 +25,33 @@ const FACTS: ReportFacts = {
   },
   usage: { promptTokens: 800, completionTokens: 200, totalTokens: 1000 },
   durationMs: 1234,
+  headResults: [
+    {
+      file: ".testgap/applyDiscount.testgap.test.ts",
+      name: "applyDiscount discounts and rounds to cents",
+      status: "passed",
+      durationMs: 1,
+    },
+  ],
+  mutantVerdicts: [
+    {
+      mutantId: "src/price.ts#applyDiscount#m1",
+      description: "flip < to >",
+      state: "KILLED",
+      line: 15,
+    },
+    {
+      mutantId: "src/price.ts#applyDiscount#m2",
+      description: "change 0 to 1",
+      state: "SURVIVED",
+      line: 15,
+    },
+  ],
   verifiedTests: [
     {
       functionId: "src/price.ts#applyDiscount",
       file: "src/price.ts",
-      testFile: ".testgap/applyDiscount.testgap.test.ts",
-      code: [
+      testFile: ".testgap/applyDiscount.testgap.test.ts",      code: [
         'import { describe, expect, it } from "vitest";',
         'import { applyDiscount } from "../src/price.js";',
         "",
@@ -155,6 +176,8 @@ describe("renderJson", () => {
     );
     expect(parsed.verifiedTests[0]?.caught[0]?.line).toBe(15);
     expect(parsed.droppedTests).toHaveLength(2);
+    expect(parsed.headResults).toHaveLength(1);
+    expect(parsed.mutantVerdicts).toHaveLength(2);
     expect(parsed.models).toEqual(["accounts/fireworks/models/fixture-reported"]);
     expect(parsed.usage.totalTokens).toBe(1000);
     expect(parsed.costUsd).toBeNull();
@@ -181,6 +204,8 @@ describe("buildReportData cost", () => {
       },
       usage: { promptTokens: 500_000, completionTokens: 500_000, totalTokens: 1_000_000 },
       durationMs: 10,
+      headResults: [],
+      mutantVerdicts: [],
       verifiedTests: [],
       droppedTests: [],
     });
@@ -213,6 +238,8 @@ describe("buildReportData cost", () => {
       },
       usage: { promptTokens: 20, completionTokens: 20, totalTokens: 40 },
       durationMs: 10,
+      headResults: [],
+      mutantVerdicts: [],
       verifiedTests: [],
       droppedTests: [],
     });

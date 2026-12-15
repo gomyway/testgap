@@ -1,0 +1,26 @@
+{
+  "format": "testgap-recording",
+  "recordedAt": "2026-12-15T04:30:00Z",
+  "source": "mocked",
+  "pr": 3,
+  "repository": "gomyway/testgap-demo",
+  "summary": "1 generated, 1 pass on head, 0 verified, 1 dropped (mocked)",
+  "note": "the generated test was vacuous: it passed on the real function and on every mutant, so it was dropped",
+  "model": "accounts/fireworks/models/llama-v3p1-8b-instruct",
+  "verifiedTests": [],
+  "droppedTests": [
+    {
+      "functionId": "src/price.ts#clampPercent",
+      "testFile": ".testgap/clampPercent.testgap.test.ts",
+      "reason": "passed all 3 mutants"
+    }
+  ],
+  "headResults": [
+    { "file": ".testgap/clampPercent.testgap.test.ts", "name": "clampPercent is defined", "status": "passed", "durationMs": 0 }
+  ],
+  "mutantVerdicts": [
+    { "mutantId": "src/price.ts#clampPercent#m1", "description": "change 0 to 1", "state": "SURVIVED", "line": 23 },
+    { "mutantId": "src/price.ts#clampPercent#m2", "description": "change 100 to 101", "state": "SURVIVED", "line": 23 },
+    { "mutantId": "src/price.ts#clampPercent#m3", "description": "return undefined instead of the expression", "state": "SURVIVED", "line": 23 }
+  ]
+}

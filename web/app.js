@@ -1,16 +1,26 @@
 // TestGap demo page.
 //
-// The page is static and holds no credentials: every request goes to the
-// public, unauthenticated GitHub API. Triggering a run means opening the
-// repository's workflow dispatch page in a new tab; the page then follows the
-// newest matching run and renders the report comment once the run finishes.
-// Demo runs are mock-backed and make no inference call.
+// Two modes, chosen in ./config.js:
+//
+// - "recorded" (default): replays a stored run from ./recordings. The page
+//   makes no GitHub request and shows a banner naming the recording time and
+//   whether that recording came from a real or a mocked run.
+// - "live": opens the repository's workflow dispatch page and follows the
+//   newest matching run through the public GitHub API. When that read fails
+//   with an access or rate limit, the page falls back to the recording and
+//   says why.
+//
+// The page is static and holds no credentials.
 
 const DEMO_REPO = "gomyway/testgap-demo";
 const WORKFLOW_FILE = "testgap.yml";
 const COMMENT_MARKER = "<!-- testgap-action -->";
 const API = "https://api.github.com";
 const POLL_MS = 5000;
+const FALLBACK_STATUSES = new Set([401, 403, 429]);
+
+const config = window.TestGapConfig || {};
+const MODE = config.mode === "live" ? "live" : "recorded";
 
 const form = document.getElementById("run-form");
 const prUrlInput = document.getElementById("pr-url");
@@ -24,6 +34,8 @@ const results = document.getElementById("results");
 const resultsTitle = document.getElementById("results-title");
 const resultsSummary = document.getElementById("results-summary");
 const resultsBody = document.getElementById("results-body");
+const banner = document.getElementById("banner");
+const bannerText = document.getElementById("banner-text");
 
 let timer = null;
 let poller = null;
@@ -52,9 +64,26 @@ function setStatus(title, state, detail) {
   statusDetail.textContent = detail;
 }
 
-function showRunLink(url) {
+function showRunLink(url, label) {
   runLink.href = url;
+  runLink.textContent = label || "Open the Actions run";
   runLinkRow.classList.remove("hidden");
+}
+
+function hideBanner() {
+  banner.classList.add("hidden");
+}
+
+function showBanner(recording, reason) {
+  const source =
+    recording.source === "mocked" ? "mocked run" : "real run";
+  const when =
+    typeof recording.recordedAt === "string"
+      ? recording.recordedAt.replace("T", " ").replace("Z", " UTC")
+      : "unknown time";
+  const suffix = reason ? ` · ${reason}` : "";
+  bannerText.textContent = `recorded ${when} — ${source}${suffix}`;
+  banner.classList.remove("hidden");
 }
 
 function startElapsed(fromIso) {
@@ -90,51 +119,146 @@ async function getJson(path) {
     headers: { accept: "application/vnd.github+json" },
   });
   if (!response.ok) {
-    throw new Error(`GitHub API answered ${response.status}`);
+    const error = new Error(`GitHub API answered ${response.status}`);
+    error.status = response.status;
+    throw error;
   }
   return response.json();
 }
 
-function dispatchPage(repo) {
-  return `https://github.com/${repo}/actions/workflows/${WORKFLOW_FILE}`;
-}
-
-function renderReport(body) {
-  results.classList.remove("hidden");
-  resultsTitle.textContent = "Report";
-  const lines = body.split("\n");
-  const headingIndex = lines.findIndex((line) => line.startsWith("### TestGap"));
-  const summary =
-    headingIndex >= 0
-      ? lines.slice(headingIndex + 1).find((line) => line.trim().length > 0)
-      : undefined;
-  resultsSummary.textContent = summary === undefined ? "" : summary.trim();
-  resultsBody.textContent = body.replace(COMMENT_MARKER, "").trim();
-}
-
-async function showReport(prNumber) {
-  try {
-    const comments = await getJson(
-      `/repos/${DEMO_REPO}/issues/${prNumber}/comments?per_page=100`,
-    );
-    const report = comments.find((comment) =>
-      (comment.body || "").startsWith(COMMENT_MARKER),
-    );
-    if (report === undefined) {
-      results.classList.remove("hidden");
-      resultsTitle.textContent = "Report";
-      resultsSummary.textContent =
-        "No TestGap report comment is visible for this pull request yet.";
-      resultsBody.textContent = "";
-      return;
-    }
-    renderReport(report.body);
-  } catch (error) {
-    results.classList.remove("hidden");
-    resultsTitle.textContent = "Report";
-    resultsSummary.textContent = `Could not load the report: ${error.message}`;
-    resultsBody.textContent = "";
+function element(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) {
+    node.className = className;
   }
+  if (text !== undefined) {
+    node.textContent = text;
+  }
+  return node;
+}
+
+function renderRecording(recording) {
+  results.classList.remove("hidden");
+  resultsTitle.textContent = `Recorded report — demo PR ${recording.pr}`;
+  resultsSummary.textContent = recording.summary || "";
+  resultsBody.textContent = "";
+  resultsBody.classList.add("hidden");
+
+  const container = document.getElementById("recorded-report");
+  container.textContent = "";
+  container.classList.remove("hidden");
+
+  if (recording.note) {
+    container.appendChild(element("p", "muted", recording.note));
+  }
+
+  if (recording.verifiedTests.length > 0) {
+    container.appendChild(element("h3", null, "Verified tests"));
+    for (const test of recording.verifiedTests) {
+      const card = element("div", "test-card");
+      card.appendChild(element("h3", null, test.functionId));
+      card.appendChild(
+        element(
+          "p",
+          "muted",
+          `Kept ${test.testFile}: caught ${test.caught.length} of ${test.mutantsTotal} mutants.`,
+        ),
+      );
+      const list = element("ul");
+      for (const mutant of test.caught) {
+        list.appendChild(
+          element(
+            "li",
+            null,
+            `${mutant.id} (${mutant.description}) at ${test.file}:${mutant.line}`,
+          ),
+        );
+      }
+      card.appendChild(list);
+      const code = element("pre", "report", test.code);
+      card.appendChild(code);
+      container.appendChild(card);
+    }
+  }
+
+  if (recording.mutantVerdicts.length > 0) {
+    container.appendChild(element("h3", null, "Mutation verdicts"));
+    const list = element("ul");
+    for (const verdict of recording.mutantVerdicts) {
+      list.appendChild(
+        element(
+          "li",
+          null,
+          `${verdict.state} ${verdict.mutantId} (${verdict.description}) at line ${verdict.line}`,
+        ),
+      );
+    }
+    container.appendChild(list);
+  }
+
+  if (recording.headResults.length > 0) {
+    container.appendChild(element("h3", null, "Head results"));
+    const list = element("ul");
+    for (const result of recording.headResults) {
+      list.appendChild(
+        element(
+          "li",
+          null,
+          `${String(result.status).toUpperCase()} ${result.file} > ${result.name}`,
+        ),
+      );
+    }
+    container.appendChild(list);
+  }
+
+  if (recording.droppedTests.length > 0) {
+    container.appendChild(element("h3", null, "Dropped tests"));
+    const list = element("ul");
+    for (const dropped of recording.droppedTests) {
+      const where = dropped.testFile || "no file";
+      list.appendChild(
+        element(
+          "li",
+          null,
+          `${where} (${dropped.functionId}): ${dropped.reason}`,
+        ),
+      );
+    }
+    container.appendChild(list);
+  }
+
+  if (recording.model) {
+    container.appendChild(
+      element("p", "muted", `Model reported by the provider: ${recording.model}`),
+    );
+  }
+}
+
+async function playRecording(prNumber, reason) {
+  stopTimers();
+  statusElapsed.textContent = "";
+  setStatus("Playing the recording", "recorded", "Loading the stored run.");
+  let recording;
+  try {
+    const response = await fetch(`./recordings/pr-${prNumber}.json`);
+    if (!response.ok) {
+      throw new Error(
+        `no recording for demo PR ${prNumber} (HTTP ${response.status})`,
+      );
+    }
+    recording = await response.json();
+  } catch (error) {
+    hideBanner();
+    setStatus("No recording available", "error", error.message);
+    return;
+  }
+  showBanner(recording, reason);
+  setStatus(
+    `Recorded run — demo PR ${recording.pr}`,
+    "recorded",
+    "This is a stored recording, not a live run.",
+  );
+  renderRecording(recording);
 }
 
 async function pollForRun(prNumber, since) {
@@ -167,8 +291,41 @@ async function pollForRun(prNumber, since) {
   }
 }
 
+async function showReport(prNumber) {
+  try {
+    const comments = await getJson(
+      `/repos/${DEMO_REPO}/issues/${prNumber}/comments?per_page=100`,
+    );
+    const report = comments.find((comment) =>
+      (comment.body || "").startsWith(COMMENT_MARKER),
+    );
+    if (report === undefined) {
+      results.classList.remove("hidden");
+      resultsTitle.textContent = "Report";
+      resultsSummary.textContent =
+        "No TestGap report comment is visible for this pull request yet.";
+      resultsBody.textContent = "";
+      return;
+    }
+    results.classList.remove("hidden");
+    resultsTitle.textContent = "Report";
+    resultsSummary.textContent = "";
+    resultsBody.textContent = report.body.replace(COMMENT_MARKER, "").trim();
+  } catch (error) {
+    results.classList.remove("hidden");
+    resultsTitle.textContent = "Report";
+    resultsSummary.textContent = `Could not load the report: ${error.message}`;
+    resultsBody.textContent = "";
+  }
+}
+
 function runDemo(prNumber) {
+  if (MODE !== "live") {
+    playRecording(prNumber);
+    return;
+  }
   stopTimers();
+  hideBanner();
   results.classList.add("hidden");
   const since = Date.now();
   setStatus(
@@ -177,19 +334,26 @@ function runDemo(prNumber) {
     "Choose the pull request in the new tab, then keep this page open.",
   );
   statusElapsed.textContent = "";
-  window.open(dispatchPage(DEMO_REPO), "_blank", "noopener");
-  poller = setInterval(() => {
+  window.open(`https://github.com/${DEMO_REPO}/actions/workflows/${WORKFLOW_FILE}`, "_blank", "noopener");
+  const attempt = () => {
     pollForRun(prNumber, since).catch((error) => {
+      if (FALLBACK_STATUSES.has(error.status)) {
+        playRecording(
+          prNumber,
+          `live run unavailable (HTTP ${error.status}); showing the recording`,
+        );
+        return;
+      }
       setStatus("Waiting for the run", "retrying", error.message);
     });
-  }, POLL_MS);
-  pollForRun(prNumber, since).catch((error) => {
-    setStatus("Waiting for the run", "retrying", error.message);
-  });
+  };
+  poller = setInterval(attempt, POLL_MS);
+  attempt();
 }
 
 async function analyzeOnly(owner, repo, number) {
   stopTimers();
+  hideBanner();
   results.classList.add("hidden");
   statusElapsed.textContent = "";
   setStatus("Reading the pull request", "analysis only", "Loading public metadata.");
@@ -200,9 +364,7 @@ async function analyzeOnly(owner, repo, number) {
       pull.state,
       `Analysis only: ${pull.changed_files} file(s) changed, +${pull.additions} / -${pull.deletions}. This page cannot start runs in other repositories; the TestGap workflow runs in the demo repository.`,
     );
-    runLinkRow.classList.remove("hidden");
-    runLink.href = pull.html_url;
-    runLink.textContent = "Open the pull request";
+    showRunLink(pull.html_url, "Open the pull request");
   } catch (error) {
     setStatus("Could not read the pull request", "error", error.message);
   }

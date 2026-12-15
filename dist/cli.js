@@ -930,6 +930,8 @@ function buildReportData(facts) {
     },
     verifiedTests: facts.verifiedTests,
     droppedTests: facts.droppedTests,
+    headResults: facts.headResults,
+    mutantVerdicts: facts.mutantVerdicts,
     models: facts.models,
     usage: facts.usage,
     costUsd: totalCost(facts.usageByModel),
@@ -1023,6 +1025,8 @@ function renderJson(data) {
       summary: data.summary,
       verifiedTests: data.verifiedTests,
       droppedTests: data.droppedTests,
+      headResults: data.headResults,
+      mutantVerdicts: data.mutantVerdicts,
       models: data.models,
       usage: data.usage,
       costUsd: data.costUsd,
@@ -1873,6 +1877,7 @@ async function runCommand(command, options, root, diffText) {
           reason: `generation failed: ${failure.error.slice(0, 300)}`
         });
       }
+      const mutantVerdicts = [];
       if (!options.noMutate && report.generated.length > 0) {
         const entries = report.generated.map((entry2) => ({
           func: entry2.func,
@@ -1883,6 +1888,14 @@ async function runCommand(command, options, root, diffText) {
         );
         const outcomes = verifyInWorkspace(workspace, entries, runOptions);
         for (const outcome of outcomes) {
+          for (const mutant of outcome.mutants) {
+            mutantVerdicts.push({
+              mutantId: mutant.id,
+              description: mutant.description,
+              state: outcome.killed.includes(mutant.id) ? "KILLED" : outcome.survived.includes(mutant.id) ? "SURVIVED" : "ERROR",
+              line: mutant.line
+            });
+          }
           const describe = (id) => {
             const mutant = outcome.mutants.find(
               (candidate) => candidate.id === id
@@ -1970,7 +1983,14 @@ async function runCommand(command, options, root, diffText) {
           models,
           usageByModel: report.models.length > 0 ? report.usageByModel : {},
           usage: report.usage,
-          durationMs: Date.now() - runStarted
+          durationMs: Date.now() - runStarted,
+          headResults: runReport.results.map((test) => ({
+            file: test.file,
+            name: test.name,
+            status: test.status,
+            durationMs: test.durationMs
+          })),
+          mutantVerdicts
         });
         const text = renderReport(data, options.format);
         if (options.out === null) {

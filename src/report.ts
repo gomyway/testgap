@@ -60,11 +60,29 @@ export interface DroppedTest {
   readonly reason: string;
 }
 
+/** One test case that ran on the head tree. */
+export interface HeadResult {
+  readonly file: string;
+  readonly name: string;
+  readonly status: string;
+  readonly durationMs: number;
+}
+
+/** One mutant and whether a kept test caught it. */
+export interface MutantVerdict {
+  readonly mutantId: string;
+  readonly description: string;
+  readonly state: "KILLED" | "SURVIVED" | "ERROR";
+  readonly line: number;
+}
+
 /** Everything a report renders. */
 export interface ReportData {
   readonly summary: ReportSummary;
   readonly verifiedTests: readonly VerifiedTest[];
   readonly droppedTests: readonly DroppedTest[];
+  readonly headResults: readonly HeadResult[];
+  readonly mutantVerdicts: readonly MutantVerdict[];
   /** Models the provider reported, in first-seen order. */
   readonly models: readonly string[];
   readonly usage: LlmUsage;
@@ -91,6 +109,8 @@ export interface ReportFacts {
   readonly usageByModel: Readonly<Record<string, LlmUsage>>;
   readonly usage: LlmUsage;
   readonly durationMs: number;
+  readonly headResults: readonly HeadResult[];
+  readonly mutantVerdicts: readonly MutantVerdict[];
 }
 
 /** Output format of a report. */
@@ -138,6 +158,8 @@ export function buildReportData(facts: ReportFacts): ReportData {
     },
     verifiedTests: facts.verifiedTests,
     droppedTests: facts.droppedTests,
+    headResults: facts.headResults,
+    mutantVerdicts: facts.mutantVerdicts,
     models: facts.models,
     usage: facts.usage,
     costUsd: totalCost(facts.usageByModel),
@@ -247,6 +269,8 @@ export function renderJson(data: ReportData): string {
       summary: data.summary,
       verifiedTests: data.verifiedTests,
       droppedTests: data.droppedTests,
+      headResults: data.headResults,
+      mutantVerdicts: data.mutantVerdicts,
       models: data.models,
       usage: data.usage,
       costUsd: data.costUsd,
