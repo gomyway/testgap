@@ -16,7 +16,7 @@
 
 import { readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseUnifiedDiff } from "./diff.js";
 import { changedFunctions } from "./functions.js";
 import { generateTests, type GenerateChat } from "./generate.js";
@@ -216,12 +216,37 @@ function makeMockFetch(responses: readonly unknown[]): typeof fetch {
   return impl as typeof fetch;
 }
 
-function makeChat(options: Options): {
+async function scriptedChat(path: string): Promise<GenerateChat> {
+  const loaded = (await import(pathToFileURL(resolve(path)).href)) as {
+    default?: (prompt: string) => string;
+  };
+  const respond = loaded.default;
+  if (typeof respond !== "function") {
+    throw new Error("a scripted mock module must default-export a function");
+  }
+  return async (options: ChatOptions) => {
+    const prompt = options.messages[options.messages.length - 1]?.content ?? "";
+    return {
+      text: respond(prompt),
+      model: "scripted-mock",
+      usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
+      ms: 0,
+    };
+  };
+}
+
+async function makeChat(options: Options): Promise<{
   chat: GenerateChat | undefined;
   mocked: boolean;
-} {
+}> {
   if (options.mock === null) {
     return { chat: undefined, mocked: false };
+  }
+  if (/\.(mjs|cjs)$/.test(options.mock)) {
+    // A scripted responder module default-exports (prompt) => content. It is
+    // the offline stand-in for the model in demos and local exercises; no key
+    // is needed and none is read.
+    return { chat: await scriptedChat(options.mock), mocked: true };
   }
   const fetchImpl = makeMockFetch(loadMockResponses(options.mock));
   return {
@@ -359,7 +384,7 @@ async function runCommand(
     options.maxFunctions === null
       ? allTargets
       : allTargets.slice(0, options.maxFunctions);
-  const { chat, mocked } = makeChat(options);
+  const { chat, mocked } = await makeChat(options);
   const generateOptions = {
     ...(chat === undefined ? {} : { chat }),
     ...(options.model === null ? {} : { model: options.model }),

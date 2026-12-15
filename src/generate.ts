@@ -9,7 +9,13 @@
  * model. Files that still fail are removed and reported.
  */
 
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import * as ts from "typescript";
 import type { ChangedFunction } from "./functions.js";
@@ -231,25 +237,85 @@ function formatDiagnostic(diagnostic: ts.Diagnostic): string {
  * The compiler is bundled into the build, so this works without any
  * `node_modules` of its own.
  */
+const BASE_COMPILER_OPTIONS: ts.CompilerOptions = {
+  noEmit: true,
+  strict: true,
+  exactOptionalPropertyTypes: true,
+  noUncheckedIndexedAccess: true,
+  noImplicitOverride: true,
+  target: ts.ScriptTarget.ES2023,
+  lib: ["lib.es2023.d.ts"],
+  module: ts.ModuleKind.NodeNext,
+  moduleResolution: ts.ModuleResolutionKind.NodeNext,
+  skipLibCheck: true,
+  forceConsistentCasingInFileNames: true,
+};
+
+/**
+ * Compiler options for the analysed project, when it ships a tsconfig.
+ *
+ * Real projects rely on their own `lib`, `types`, `paths` and module settings;
+ * ignoring them makes correct generated tests look broken. The generated file
+ * is still never emitted.
+ */
+function projectCompilerOptions(root: string): ts.CompilerOptions | null {
+  const configPath = join(root, "tsconfig.json");
+  if (!existsSync(configPath)) {
+    return null;
+  }
+  const configFile = ts.readConfigFile(configPath, ts.sys.readFile);
+  if (configFile.error !== undefined) {
+    return null;
+  }
+  const parsed = ts.parseJsonConfigFileContent(
+    configFile.config ?? {},
+    ts.sys,
+    root,
+  );
+  return parsed.options;
+}
+
+const MISSING_MODULE = /^Cannot find module '([^']+)'/;
+
+/**
+ * Drops "cannot find module" diagnostics for bare package or builtin imports.
+ *
+ * The analysed project's dependencies are not installed in the throwaway
+ * tree, so their types cannot be checked; the runtime resolves them normally.
+ * Missing relative modules stay errors, because those are real mistakes.
+ */
+function isIgnorableDiagnostic(diagnostic: ts.Diagnostic): boolean {
+  if (diagnostic.code !== 2307) {
+    return false;
+  }
+  const text = ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n");
+  const match = MISSING_MODULE.exec(text);
+  const specifier = match?.[1] ?? "";
+  return specifier.length > 0 && !specifier.startsWith(".");
+}
+
+/**
+ * Type-checks one generated file with the TypeScript compiler API.
+ *
+ * The compiler is bundled into the build, so this works without any
+ * `node_modules` of its own.
+ */
 export function typeCheck(root: string, file: string): string[] {
+  const projectOptions = projectCompilerOptions(root);
   const options: ts.CompilerOptions = {
+    ...BASE_COMPILER_OPTIONS,
+    ...(projectOptions ?? {}),
     noEmit: true,
-    strict: true,
-    exactOptionalPropertyTypes: true,
-    noUncheckedIndexedAccess: true,
-    noImplicitOverride: true,
-    target: ts.ScriptTarget.ES2023,
-    lib: ["lib.es2023.d.ts"],
-    module: ts.ModuleKind.NodeNext,
-    moduleResolution: ts.ModuleResolutionKind.NodeNext,
     skipLibCheck: true,
-    forceConsistentCasingInFileNames: true,
   };
   const program = ts.createProgram({
     rootNames: [join(root, file)],
     options,
   });
-  return ts.getPreEmitDiagnostics(program).map(formatDiagnostic);
+  return ts
+    .getPreEmitDiagnostics(program)
+    .filter((diagnostic) => !isIgnorableDiagnostic(diagnostic))
+    .map(formatDiagnostic);
 }
 
 function readSampleTest(root: string, override: string | null): string | null {

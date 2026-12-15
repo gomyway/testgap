@@ -189,6 +189,52 @@ export function parseReport(
 }
 
 /**
+ * Installs the analysed project's own dependencies inside a throwaway
+ * workspace.
+ *
+ * Real projects need them for their tsconfig (which often extends a shared
+ * config package), for their type declarations and at test runtime. The
+ * install never runs lifecycle scripts. When it succeeds, links to the tool's
+ * own Vitest are restored so generated tests keep resolving `vitest`.
+ */
+function installProjectDependencies(workspace: string): boolean {
+  if (!existsSync(join(workspace, "package.json"))) {
+    return false;
+  }
+  const env = {
+    PATH: process.env["PATH"] ?? "/usr/local/bin:/usr/bin:/bin",
+    HOME: workspace,
+    npm_config_update_notifier: "false",
+  };
+  let install = spawnSync(
+    "npm",
+    ["ci", "--ignore-scripts", "--no-audit", "--no-fund"],
+    { cwd: workspace, encoding: "utf8", timeout: 300_000, env },
+  );
+  if (install.status !== 0) {
+    // Real projects do not always ship a lockfile; resolve from package.json.
+    install = spawnSync(
+      "npm",
+      ["install", "--ignore-scripts", "--no-audit", "--no-fund"],
+      { cwd: workspace, encoding: "utf8", timeout: 300_000, env },
+    );
+  }
+  if (install.status !== 0) {
+    return false;
+  }
+  const nodeModules = join(workspace, "node_modules");
+  for (const name of ["vitest", "typescript"]) {
+    const target = join(modulesDirectory(), name);
+    if (!existsSync(target)) {
+      continue;
+    }
+    rmSync(join(nodeModules, name), { recursive: true, force: true });
+    symlinkSync(target, join(nodeModules, name), "dir");
+  }
+  return true;
+}
+
+/**
  * Copies the analysed tree into a fresh throwaway workspace and links the
  * tool's own `node_modules` into it, so Vitest and the test imports resolve
  * without touching the original tree.
@@ -204,6 +250,7 @@ export function createWorkspace(root: string): string {
     filter: (source) => !EXCLUDED_DIRECTORIES.has(basename(source)),
   });
   symlinkSync(modules, join(workspace, "node_modules"), "dir");
+  installProjectDependencies(workspace);
   writeFileSync(join(workspace, "vitest.runner.config.ts"), RUNNER_CONFIG);
   return workspace;
 }

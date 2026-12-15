@@ -321,6 +321,27 @@ describe("cli run", () => {
   );
 
   it(
+    "runs with a scripted mock responder module",
+    async () => {
+      const { root, diffPath } = makeProject("");
+      const code = await main([
+        "run",
+        "--diff",
+        diffPath,
+        "--root",
+        root,
+        "--mock",
+        join(repoRoot, "scripts/mock-responder.mjs"),
+      ]);
+
+      expect(code).toBe(0);
+      expect(stdout()).toContain("1 generated, 1 pass on head");
+      expect(stdout()).toContain("0 verified, 1 dropped (mocked)");
+    },
+    120_000,
+  );
+
+  it(
     "generate still writes into the analysed tree",
     async () => {
       const passing = [

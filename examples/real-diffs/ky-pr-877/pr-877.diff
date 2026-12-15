@@ -1,0 +1,360 @@
+diff --git a/readme.md b/readme.md
+index cfe8ec90..46d7680c 100644
+--- a/readme.md
++++ b/readme.md
+@@ -116,7 +116,7 @@ import ky from 'https://esm.sh/ky';
+ 
+ The `input` and `options` are the same as [`fetch`](https://developer.mozilla.org/en-US/docs/Web/API/WindowOrWorkerGlobalScope/fetch), with additional `options` available (see below).
+ 
+-Returns a [`Response` object](https://developer.mozilla.org/en-US/docs/Web/API/Response) with [`Body` methods](https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API/Using_Fetch#body) added for convenience. So you can, for example, call `ky.get(input).json()` directly without having to await the `Response` first. When called like that, an appropriate `Accept` header will be set depending on the body method used. Unlike the `Body` methods of `window.fetch`, these will throw an `HTTPError` if the response status is not in the range of `200...299`. Also, `.json()` throws if the body is empty or the response status is `204`.
++Returns a [`Response` object](https://developer.mozilla.org/en-US/docs/Web/API/Response) with [`Body` methods](https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API/Using_Fetch#body) added for convenience. So you can, for example, call `ky.get(input).json()` directly without having to await the `Response` first. When called like that, an appropriate `Accept` header will be set depending on the body method used. Unlike the `Body` methods of `window.fetch`, these will throw an `HTTPError` if the response status is not in the range of `200...299`. Note that `.json()` will throw if the body is empty, as it cannot be parsed. However, you can use the `parseJson` option to add custom handling for empty bodies.
+ 
+ Available body shortcuts: `.json()`, `.text()`, `.formData()`, `.arrayBuffer()`, `.blob()`, and `.bytes()`. The `.bytes()` shortcut is only present when the runtime supports `Response.prototype.bytes()`.
+ 
+diff --git a/source/core/Ky.ts b/source/core/Ky.ts
+index 4eb14479..e48c1a2d 100644
+--- a/source/core/Ky.ts
++++ b/source/core/Ky.ts
+@@ -324,17 +324,11 @@ export class Ky {
+ 				const text = await ky.#raceBodyRead(async () => response.text(), response) as string;
+ 				const request = ky.#getResponseRequest(response);
+ 				const parsedResult = await ky.#raceWithTotalTimeout(async () => {
+-					if (text === '') {
+-						if (schema !== undefined) {
+-							return validateJsonWithSchema(undefined, schema);
+-						}
+-
+-						return JSON.parse(text);
+-					}
+-
+ 					const jsonValue = initHookOptions.parseJson
+ 						? await initHookOptions.parseJson(text, {request, response})
+-						: JSON.parse(text);
++						: (text === '' && schema !== undefined
++							? undefined
++							: JSON.parse(text));
+ 
+ 					return schema === undefined ? jsonValue : validateJsonWithSchema(jsonValue, schema);
+ 				});
+@@ -600,10 +594,6 @@ export class Ky {
+ 		if (this.#options.parseJson) {
+ 			response.json = async () => {
+ 				const text = await response.text();
+-				if (text === '') {
+-					return JSON.parse(text);
+-				}
+-
+ 				return this.#options.parseJson!(text, {request, response});
+ 			};
+ 		}
+diff --git a/source/types/ResponsePromise.ts b/source/types/ResponsePromise.ts
+index 049bf740..8cce8e5c 100644
+--- a/source/types/ResponsePromise.ts
++++ b/source/types/ResponsePromise.ts
+@@ -1,5 +1,5 @@
+ /**
+-Returns a `Response` object with `Body` methods added for convenience. So you can, for example, call `ky.get(input).json()` directly without having to await the `Response` first. When called like that, an appropriate `Accept` header will be set depending on the body method used. Unlike the `Body` methods of `window.fetch`, these will throw an `HTTPError` if the response status is not in the range of `200...299`. Also, `.json()` throws if the body is empty or the response status is `204`.
++Returns a `Response` object with `Body` methods added for convenience. So you can, for example, call `ky.get(input).json()` directly without having to await the `Response` first. When called like that, an appropriate `Accept` header will be set depending on the body method used. Unlike the `Body` methods of `window.fetch`, these will throw an `HTTPError` if the response status is not in the range of `200...299`. Note that `.json()` will throw if the body is empty, as it cannot be parsed. However, you can use the `parseJson` option to add custom handling for empty bodies.
+ */
+ import {type KyResponse} from './response.js';
+ import type {StandardSchemaV1, StandardSchemaV1InferOutput} from './standard-schema.js';
+diff --git a/test/main.ts b/test/main.ts
+index c1b474a8..b6ceb7ac 100644
+--- a/test/main.ts
++++ b/test/main.ts
+@@ -329,42 +329,36 @@ test('.json() with 204 response and empty body', async t => {
+ 	});
+ });
+ 
+-test('.json() with 204 response does not call parseJson', async t => {
++test('.json() with 204 response is overridden by parseJson', async t => {
+ 	const server = await createHttpTestServer(t);
+ 	server.get('/', async (_request, response) => {
+ 		response.status(204).end();
+ 	});
+ 
+-	let parseJsonCalled = false;
+-	await t.throwsAsync(ky(server.url, {
+-		parseJson() {
+-			parseJsonCalled = true;
+-			return undefined;
++	const responseJson = await ky.get(server.url, {
++		parseJson(text) {
++			t.is(text, '');
++			return {parsed: true};
+ 		},
+-	}).json(), {
+-		message: /Unexpected end of JSON input/,
+-	});
++	}).json();
+ 
+-	t.false(parseJsonCalled);
++	t.deepEqual(responseJson, {parsed: true});
+ });
+ 
+-test('.json() with empty body does not call parseJson', async t => {
++test('.json() with empty body is overridden by parseJson', async t => {
+ 	const server = await createHttpTestServer(t);
+ 	server.get('/', async (_request, response) => {
+ 		response.end();
+ 	});
+ 
+-	let parseJsonCalled = false;
+-	await t.throwsAsync(ky(server.url, {
+-		parseJson() {
+-			parseJsonCalled = true;
+-			return undefined;
++	const responseJson = await ky.get(server.url, {
++		parseJson(text) {
++			t.is(text, '');
++			return {parsed: true};
+ 		},
+-	}).json(), {
+-		message: /Unexpected end of JSON input/,
+-	});
++	}).json();
+ 
+-	t.false(parseJsonCalled);
++	t.deepEqual(responseJson, {parsed: true});
+ });
+ 
+ test('.json(schema) returns validated output and infers type', async t => {
+@@ -603,7 +597,7 @@ test('.json(schema) validates 204 responses as undefined', async t => {
+ 	t.deepEqual(error?.issues, issues);
+ });
+ 
+-test('.json(schema) with empty body does not call parseJson before validation', async t => {
++test('.json(schema) with empty body calls parseJson before validation', async t => {
+ 	const server = await createHttpTestServer(t);
+ 	server.get('/', (_request, response) => {
+ 		response.end();
+@@ -617,15 +611,15 @@ test('.json(schema) with empty body does not call parseJson before validation',
+ 	const responseJson = await ky.get(server.url, {
+ 		parseJson(text) {
+ 			parseJsonCalled = true;
+-			return JSON.parse(text);
++			return {parsed: true};
+ 		},
+ 	}).json(schema);
+ 
+-	t.false(parseJsonCalled);
+-	t.is(responseJson, 'empty:undefined');
++	t.true(parseJsonCalled);
++	t.is(responseJson, 'non-empty');
+ });
+ 
+-test('.json(schema) with 204 response does not call parseJson before validation', async t => {
++test('.json(schema) with 204 response calls parseJson before validation', async t => {
+ 	const server = await createHttpTestServer(t);
+ 	server.get('/', (_request, response) => {
+ 		response.status(204).end();
+@@ -639,12 +633,12 @@ test('.json(schema) with 204 response does not call parseJson before validation'
+ 	const responseJson = await ky.get(server.url, {
+ 		parseJson(text) {
+ 			parseJsonCalled = true;
+-			return JSON.parse(text);
++			return {parsed: true};
+ 		},
+ 	}).json(schema);
+ 
+-	t.false(parseJsonCalled);
+-	t.is(responseJson, 'empty:undefined');
++	t.true(parseJsonCalled);
++	t.is(responseJson, 'non-empty');
+ });
+ 
+ test('.json(schema) with invalid JSON body throws parse error before validation', async t => {
+@@ -2651,25 +2645,20 @@ test('parseJson option with response.json()', async t => {
+ 	});
+ });
+ 
+-test('parseJson option with response.json() does not run on empty body', async t => {
++test('parseJson option with response.json() handles empty body', async t => {
+ 	const server = await createHttpTestServer(t);
+ 	server.get('/', (_request, response) => {
+ 		response.end();
+ 	});
+ 
+-	let parseJsonCalled = false;
+ 	const response = await ky.get(server.url, {
+-		parseJson() {
+-			parseJsonCalled = true;
+-			return undefined;
++		parseJson(text) {
++			t.is(text, '');
++			return {parsed: true};
+ 		},
+ 	});
+ 
+-	await t.throwsAsync(response.json(), {
+-		message: /Unexpected end of JSON input/,
+-	});
+-
+-	t.false(parseJsonCalled);
++	t.deepEqual(await response.json(), {parsed: true});
+ });
+ 
+ test('parseJson option with promise.json() shortcut', async t => {
+diff --git a/test/retry.ts b/test/retry.ts
+index a715df9a..13e21aa0 100644
+--- a/test/retry.ts
++++ b/test/retry.ts
+@@ -1041,56 +1041,43 @@ test('respect retry methods', async t => {
+ 	t.is(requestCount, defaultRetryCount + 1);
+ });
+ 
+-test('respect maxRetryAfter', async t => {
+-	const retryCount = 4;
++test.serial('respect maxRetryAfter', async t => {
+ 	let requestCount = 0;
+-
+-	const server = await createHttpTestServer(t);
+-	server.get('/', (_request, response) => {
++	const customFetch = async () => {
+ 		requestCount++;
+-
+-		if (requestCount === retryCount + 1) {
+-			response.end(fixture);
+-		} else {
+-			response.writeHead(413, {
+-				'Retry-After': 1,
++		return requestCount === 2
++			? new Response(fixture)
++			: new Response(null, {
++				status: 413,
++				headers: {'Retry-After': '2000'},
+ 			});
++	};
+ 
+-			response.end('');
+-		}
+-	});
+-
+-	await withPerformance({
+-		t,
+-		expectedDuration: 420 + 420 + 420 + 420,
+-		async test() {
+-			t.is(await ky(server.url, {
+-				retry: {
+-					limit: retryCount,
+-					maxRetryAfter: 420,
+-				},
+-			}).text(), fixture);
+-		},
+-	});
+-
+-	t.is(requestCount, 5);
++	await withCapturedTimeouts(async scheduledDelays => {
++		t.is(await ky('https://example.com', {
++			timeout: false,
++			fetch: customFetch,
++			retry: {
++				limit: 1,
++				maxRetryAfter: 1_500_000,
++			},
++		}).text(), fixture);
++		t.is(requestCount, 2);
+ 
+-	requestCount = 0;
++		requestCount = 0;
++		t.is(await ky('https://example.com', {
++			timeout: false,
++			fetch: customFetch,
++			retry: {
++				limit: 1,
++				maxRetryAfter: 3_000_000,
++			},
++		}).text(), fixture);
++		t.is(requestCount, 2);
+ 
+-	await withPerformance({
+-		t,
+-		expectedDuration: 1000 + 1000 + 1000 + 1000,
+-		async test() {
+-			t.is(await ky(server.url, {
+-				retry: {
+-					limit: retryCount,
+-					maxRetryAfter: 2000,
+-				},
+-			}).text(), fixture);
+-		},
++		const relevantScheduledDelays = scheduledDelays.filter(delay => delay === 1_500_000 || delay === 2_000_000);
++		t.deepEqual(relevantScheduledDelays, [1_500_000, 2_000_000]);
+ 	});
+-
+-	t.is(requestCount, 5);
+ });
+ 
+ test.serial('invalid Retry-After header falls back to retry delay', async t => {
+@@ -1673,46 +1660,35 @@ test('retry options ignore undefined overrides and keep defaults', async t => {
+ 	t.is(requestCount, defaultRetryCount + 1);
+ });
+ 
+-test('respect maximum backoffLimit', async t => {
++test.serial('respect maximum backoffLimit', async t => {
+ 	const retryCount = 4;
++	const backoffLimit = 13;
+ 	let requestCount = 0;
++	const calculatedDelays: number[] = [];
+ 
+-	const server = await createHttpTestServer(t);
+-	server.get('/', (_request, response) => {
+-		requestCount++;
+-
+-		if (requestCount === retryCount + 1) {
+-			response.end(fixture);
+-		} else {
+-			response.sendStatus(500);
+-		}
+-	});
+-
+-	await withPerformance({
+-		t,
+-		expectedDuration: 300 + 600 + 1200 + 2400,
+-		async test() {
+-			t.is(await ky(server.url, {
+-				retry: retryCount,
+-			}).text(), fixture);
+-		},
+-	});
+-
+-	t.is(requestCount, 5);
+-
+-	requestCount = 0;
+-
+-	await withPerformance({
+-		t,
+-		expectedDuration: 300 + 600 + 1000 + 1000,
+-		async test() {
+-			t.is(await ky(server.url, {
+-				retry: {
+-					limit: retryCount,
+-					backoffLimit: 1000,
++	await withCapturedTimeouts(async scheduledDelays => {
++		t.is(await ky('https://example.com', {
++			timeout: false,
++			async fetch() {
++				requestCount++;
++				return requestCount === retryCount + 1
++					? new Response(fixture)
++					: new Response(null, {status: 500});
++			},
++			retry: {
++				limit: retryCount,
++				backoffLimit,
++				delay(attemptCount) {
++					const calculatedDelay = attemptCount * 5;
++					calculatedDelays.push(calculatedDelay);
++					return calculatedDelay;
+ 				},
+-			}).text(), fixture);
+-		},
++			},
++		}).text(), fixture);
++
++		t.deepEqual(calculatedDelays, [5, 10, 15, 20]);
++		const relevantScheduledDelays = scheduledDelays.filter(delay => calculatedDelays.includes(delay) || delay === backoffLimit);
++		t.deepEqual(relevantScheduledDelays, [5, 10, 13, 13]);
+ 	});
+ 
+ 	t.is(requestCount, 5);

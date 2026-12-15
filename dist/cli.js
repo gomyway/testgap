@@ -3,7 +3,7 @@
 // src/cli.ts
 import { readFileSync as readFileSync6, realpathSync, rmSync as rmSync5, writeFileSync as writeFileSync4 } from "fs";
 import { dirname as dirname5, join as join9, resolve } from "path";
-import { fileURLToPath as fileURLToPath2 } from "url";
+import { fileURLToPath as fileURLToPath2, pathToFileURL } from "url";
 
 // src/diff.ts
 var HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
@@ -315,7 +315,13 @@ function changedFunctions(root, diff) {
 }
 
 // src/generate.ts
-import { mkdirSync, readFileSync as readFileSync3, rmSync, writeFileSync } from "fs";
+import {
+  existsSync as existsSync2,
+  mkdirSync,
+  readFileSync as readFileSync3,
+  rmSync,
+  writeFileSync
+} from "fs";
 import { dirname as dirname2, join as join3, relative as relative2, sep as sep2 } from "path";
 import * as ts3 from "typescript";
 
@@ -674,25 +680,58 @@ function formatDiagnostic(diagnostic) {
   }
   return `error TS${diagnostic.code}: ${text}`;
 }
+var BASE_COMPILER_OPTIONS = {
+  noEmit: true,
+  strict: true,
+  exactOptionalPropertyTypes: true,
+  noUncheckedIndexedAccess: true,
+  noImplicitOverride: true,
+  target: ts3.ScriptTarget.ES2023,
+  lib: ["lib.es2023.d.ts"],
+  module: ts3.ModuleKind.NodeNext,
+  moduleResolution: ts3.ModuleResolutionKind.NodeNext,
+  skipLibCheck: true,
+  forceConsistentCasingInFileNames: true
+};
+function projectCompilerOptions(root) {
+  const configPath = join3(root, "tsconfig.json");
+  if (!existsSync2(configPath)) {
+    return null;
+  }
+  const configFile = ts3.readConfigFile(configPath, ts3.sys.readFile);
+  if (configFile.error !== void 0) {
+    return null;
+  }
+  const parsed = ts3.parseJsonConfigFileContent(
+    configFile.config ?? {},
+    ts3.sys,
+    root
+  );
+  return parsed.options;
+}
+var MISSING_MODULE = /^Cannot find module '([^']+)'/;
+function isIgnorableDiagnostic(diagnostic) {
+  if (diagnostic.code !== 2307) {
+    return false;
+  }
+  const text = ts3.flattenDiagnosticMessageText(diagnostic.messageText, "\n");
+  const match = MISSING_MODULE.exec(text);
+  const specifier = match?.[1] ?? "";
+  return specifier.length > 0 && !specifier.startsWith(".");
+}
 function typeCheck(root, file) {
+  const projectOptions = projectCompilerOptions(root);
   const options = {
+    ...BASE_COMPILER_OPTIONS,
+    ...projectOptions ?? {},
     noEmit: true,
-    strict: true,
-    exactOptionalPropertyTypes: true,
-    noUncheckedIndexedAccess: true,
-    noImplicitOverride: true,
-    target: ts3.ScriptTarget.ES2023,
-    lib: ["lib.es2023.d.ts"],
-    module: ts3.ModuleKind.NodeNext,
-    moduleResolution: ts3.ModuleResolutionKind.NodeNext,
-    skipLibCheck: true,
-    forceConsistentCasingInFileNames: true
+    skipLibCheck: true
   };
   const program = ts3.createProgram({
     rootNames: [join3(root, file)],
     options
   });
-  return ts3.getPreEmitDiagnostics(program).map(formatDiagnostic);
+  return ts3.getPreEmitDiagnostics(program).filter((diagnostic) => !isIgnorableDiagnostic(diagnostic)).map(formatDiagnostic);
 }
 function readSampleTest(root, override) {
   if (override !== null && override !== void 0) {
@@ -1044,7 +1083,7 @@ function renderReport(data, format) {
 }
 
 // src/deps.ts
-import { existsSync as existsSync2 } from "fs";
+import { existsSync as existsSync3 } from "fs";
 import { createRequire } from "module";
 import { basename, dirname as dirname3, join as join6 } from "path";
 var require2 = createRequire(import.meta.url);
@@ -1052,7 +1091,7 @@ function packageRoot(name) {
   const resolved = require2.resolve(name);
   let directory = dirname3(resolved);
   while (directory !== dirname3(directory)) {
-    if (existsSync2(join6(directory, "package.json"))) {
+    if (existsSync3(join6(directory, "package.json"))) {
       return directory;
     }
     directory = dirname3(directory);
@@ -1068,14 +1107,14 @@ function modulesDirectory() {
     return parent;
   }
   const local = join6(parent, "node_modules");
-  return existsSync2(local) ? local : parent;
+  return existsSync3(local) ? local : parent;
 }
 
 // src/runner.ts
 import { spawnSync as spawnSync3 } from "child_process";
 import {
   cpSync,
-  existsSync as existsSync4,
+  existsSync as existsSync5,
   mkdtempSync as mkdtempSync3,
   readFileSync as readFileSync5,
   rmSync as rmSync4,
@@ -1202,7 +1241,7 @@ function mutateFunction(source, func) {
 // src/sandbox.ts
 import { spawnSync as spawnSync2 } from "child_process";
 import {
-  existsSync as existsSync3,
+  existsSync as existsSync4,
   mkdtempSync as mkdtempSync2,
   rmSync as rmSync3,
   writeFileSync as writeFileSync2
@@ -1212,7 +1251,7 @@ import { dirname as dirname4, join as join7 } from "path";
 var HOSTS_CONTENT = "127.0.0.1 localhost\n::1 localhost\n";
 function ensureHostsFile() {
   const path = join7(tmpdir2(), "testgap-sandbox-hosts");
-  if (!existsSync3(path)) {
+  if (!existsSync4(path)) {
     writeFileSync2(path, HOSTS_CONTENT, { mode: 420 });
   }
   return path;
@@ -1239,7 +1278,7 @@ function bwrapInvocation(workspace, command, args, readOnly, hostsFile = ensureH
   ];
   const seen = /* @__PURE__ */ new Set();
   for (const path of readOnly) {
-    if (!existsSync3(path) || seen.has(path)) {
+    if (!existsSync4(path) || seen.has(path)) {
       continue;
     }
     seen.add(path);
@@ -1370,9 +1409,44 @@ function parseReport(raw, root) {
   }
   return { results, collectionErrors };
 }
+function installProjectDependencies(workspace) {
+  if (!existsSync5(join8(workspace, "package.json"))) {
+    return false;
+  }
+  const env = {
+    PATH: process.env["PATH"] ?? "/usr/local/bin:/usr/bin:/bin",
+    HOME: workspace,
+    npm_config_update_notifier: "false"
+  };
+  let install = spawnSync3(
+    "npm",
+    ["ci", "--ignore-scripts", "--no-audit", "--no-fund"],
+    { cwd: workspace, encoding: "utf8", timeout: 3e5, env }
+  );
+  if (install.status !== 0) {
+    install = spawnSync3(
+      "npm",
+      ["install", "--ignore-scripts", "--no-audit", "--no-fund"],
+      { cwd: workspace, encoding: "utf8", timeout: 3e5, env }
+    );
+  }
+  if (install.status !== 0) {
+    return false;
+  }
+  const nodeModules = join8(workspace, "node_modules");
+  for (const name of ["vitest", "typescript"]) {
+    const target = join8(modulesDirectory(), name);
+    if (!existsSync5(target)) {
+      continue;
+    }
+    rmSync4(join8(nodeModules, name), { recursive: true, force: true });
+    symlinkSync(target, join8(nodeModules, name), "dir");
+  }
+  return true;
+}
 function createWorkspace(root) {
   const modules = modulesDirectory();
-  if (!existsSync4(modules)) {
+  if (!existsSync5(modules)) {
     throw new Error("vitest is not installed for this package");
   }
   const workspace = mkdtempSync3(join8(tmpdir3(), "testgap-run-"));
@@ -1381,6 +1455,7 @@ function createWorkspace(root) {
     filter: (source) => !EXCLUDED_DIRECTORIES.has(basename2(source))
   });
   symlinkSync(modules, join8(workspace, "node_modules"), "dir");
+  installProjectDependencies(workspace);
   writeFileSync3(join8(workspace, "vitest.runner.config.ts"), RUNNER_CONFIG);
   return workspace;
 }
@@ -1390,7 +1465,7 @@ function removeWorkspace(workspace) {
 function runInWorkspace(workspace, files, options = {}) {
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const bin = vitestBin();
-  if (!existsSync4(bin)) {
+  if (!existsSync5(bin)) {
     throw new Error("vitest is not installed for this package");
   }
   const sandbox = options.sandbox ?? null;
@@ -1425,7 +1500,7 @@ function runInWorkspace(workspace, files, options = {}) {
   const output = `${result.stdout ?? ""}${result.stderr ?? ""}`.trim();
   let results = [];
   let collectionErrors = [];
-  if (existsSync4(reportPath)) {
+  if (existsSync5(reportPath)) {
     try {
       const parsed = parseReport(readFileSync5(reportPath, "utf8"), workspace);
       results = parsed.results;
@@ -1658,9 +1733,28 @@ function makeMockFetch(responses) {
   };
   return impl;
 }
-function makeChat(options) {
+async function scriptedChat(path) {
+  const loaded = await import(pathToFileURL(resolve(path)).href);
+  const respond = loaded.default;
+  if (typeof respond !== "function") {
+    throw new Error("a scripted mock module must default-export a function");
+  }
+  return async (options) => {
+    const prompt = options.messages[options.messages.length - 1]?.content ?? "";
+    return {
+      text: respond(prompt),
+      model: "scripted-mock",
+      usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
+      ms: 0
+    };
+  };
+}
+async function makeChat(options) {
   if (options.mock === null) {
     return { chat: void 0, mocked: false };
+  }
+  if (/\.(mjs|cjs)$/.test(options.mock)) {
+    return { chat: await scriptedChat(options.mock), mocked: true };
   }
   const fetchImpl = makeMockFetch(loadMockResponses(options.mock));
   return {
@@ -1772,7 +1866,7 @@ async function runCommand(command, options, root, diffText) {
   const usage = analyzeUsage(root, functions);
   const allTargets = usage.filter((entry2) => !entry2.tested).map((entry2) => entry2.function);
   const targets = options.maxFunctions === null ? allTargets : allTargets.slice(0, options.maxFunctions);
-  const { chat, mocked } = makeChat(options);
+  const { chat, mocked } = await makeChat(options);
   const generateOptions = {
     ...chat === void 0 ? {} : { chat },
     ...options.model === null ? {} : { model: options.model }
