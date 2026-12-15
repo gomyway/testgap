@@ -1,0 +1,218 @@
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { main } from "../src/cli.js";
+
+const repoRoot = fileURLToPath(new URL("..", import.meta.url));
+
+const temporaryRoots: string[] = [];
+let savedKey: string | undefined;
+let stdoutChunks: string[];
+let stderrChunks: string[];
+
+beforeEach(() => {
+  savedKey = process.env["FIREWORKS_API_KEY"];
+  process.env["FIREWORKS_API_KEY"] = "placeholder-not-real";
+  stdoutChunks = [];
+  stderrChunks = [];
+  vi.spyOn(process.stdout, "write").mockImplementation((chunk: unknown) => {
+    stdoutChunks.push(String(chunk));
+    return true;
+  });
+  vi.spyOn(process.stderr, "write").mockImplementation((chunk: unknown) => {
+    stderrChunks.push(String(chunk));
+    return true;
+  });
+});
+
+afterEach(() => {
+  if (savedKey === undefined) {
+    delete process.env["FIREWORKS_API_KEY"];
+  } else {
+    process.env["FIREWORKS_API_KEY"] = savedKey;
+  }
+  vi.restoreAllMocks();
+  while (temporaryRoots.length > 0) {
+    const root = temporaryRoots.pop();
+    if (root !== undefined) {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+});
+
+const MATH_SOURCE =
+  "export function add(a: number, b: number): number {\n  return a + b;\n}\n";
+
+const MATH_DIFF = [
+  "diff --git a/src/math.ts b/src/math.ts",
+  "new file mode 100644",
+  "--- /dev/null",
+  "+++ b/src/math.ts",
+  "@@ -0,0 +1,3 @@",
+  "+export function add(a: number, b: number): number {",
+  "+  return a + b;",
+  "+}",
+  "",
+].join("\n");
+
+const SENTINEL_TEST = [
+  'import { expect, it } from "vitest";',
+  'it("sentinel passes", () => {',
+  "  expect(1).toBe(1);",
+  "});",
+  "",
+].join("\n");
+
+function chatResponse(content: string): unknown {
+  return {
+    model: "accounts/fireworks/models/llama-v3p1-8b-instruct",
+    choices: [{ message: { role: "assistant", content } }],
+    usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 },
+  };
+}
+
+function makeProject(testContent: string): {
+  root: string;
+  diffPath: string;
+  mockPath: string;
+} {
+  const root = mkdtempSync(join(tmpdir(), "testgap-cli-"));
+  temporaryRoots.push(root);
+  mkdirSync(join(root, "src"), { recursive: true });
+  mkdirSync(join(root, ".testgap"), { recursive: true });
+  writeFileSync(join(root, "src/math.ts"), MATH_SOURCE);
+  writeFileSync(join(root, ".testgap/sentinel.testgap.test.ts"), SENTINEL_TEST);
+  const diffPath = join(root, "pr.diff");
+  writeFileSync(diffPath, MATH_DIFF);
+  const mockPath = join(root, "mock.json");
+  writeFileSync(
+    mockPath,
+    JSON.stringify({ responses: [chatResponse(testContent)] }),
+  );
+  return { root, diffPath, mockPath };
+}
+
+const stdout = (): string => stdoutChunks.join("");
+const stderr = (): string => stderrChunks.join("");
+
+describe("cli run", () => {
+  it(
+    "leaves the analysed tree byte-for-byte unchanged",
+    async () => {
+      const passing = [
+        'import { describe, expect, it } from "vitest";',
+        'import { add } from "../src/math.js";',
+        "",
+        'describe("add", () => {',
+        '  it("adds", () => {',
+        "    expect(add(1, 2)).toBe(3);",
+        "  });",
+        "});",
+        "",
+      ].join("\n");
+      const { root, diffPath, mockPath } = makeProject(passing);
+      const sentinelBefore = readFileSync(
+        join(root, ".testgap/sentinel.testgap.test.ts"),
+        "utf8",
+      );
+
+      const code = await main([
+        "run",
+        "--diff",
+        diffPath,
+        "--root",
+        root,
+        "--mock",
+        mockPath,
+        "--no-mutate",
+      ]);
+
+      expect(code).toBe(0);
+      expect(stdout()).toContain("1 generated, 1 pass on head (mocked)");
+      expect(stdout()).toContain("PASSED .testgap/add.testgap.test.ts");
+
+      // The sentinel and the rest of the tree are exactly as before: no
+      // generated file and no Vitest artifact landed in the analysed root.
+      expect(
+        readFileSync(join(root, ".testgap/sentinel.testgap.test.ts"), "utf8"),
+      ).toBe(sentinelBefore);
+      expect(readdirSync(join(root, ".testgap"))).toEqual([
+        "sentinel.testgap.test.ts",
+      ]);
+      expect(existsSync(join(root, ".testgap/add.testgap.test.ts"))).toBe(false);
+      expect(existsSync(join(root, "vitest-report.json"))).toBe(false);
+      expect(existsSync(join(root, "node_modules"))).toBe(false);
+    },
+    120_000,
+  );
+
+  it(
+    "propagates a collection error with a diagnostic and a nonzero exit",
+    async () => {
+      const { root, diffPath, mockPath } = makeProject(
+        'throw new Error("boom at collection");\n',
+      );
+
+      const code = await main([
+        "run",
+        "--diff",
+        diffPath,
+        "--root",
+        root,
+        "--mock",
+        mockPath,
+        "--no-mutate",
+      ]);
+
+      expect(code).toBe(1);
+      expect(stderr()).toContain("ERROR .testgap/add.testgap.test.ts");
+      expect(stderr()).toContain("boom at collection");
+      expect(stdout()).toContain("0 pass on head (mocked)");
+      expect(stdout()).toContain("1 collection error(s)");
+    },
+    120_000,
+  );
+
+  it(
+    "generate still writes into the analysed tree",
+    async () => {
+      const passing = [
+        'import { expect, it } from "vitest";',
+        'import { add } from "../src/math.js";',
+        "",
+        'it("adds", () => {',
+        "  expect(add(1, 2)).toBe(3);",
+        "});",
+        "",
+      ].join("\n");
+      const { root, diffPath, mockPath } = makeProject(passing);
+      symlinkSync(join(repoRoot, "node_modules"), join(root, "node_modules"), "dir");
+
+      const code = await main([
+        "generate",
+        "--diff",
+        diffPath,
+        "--root",
+        root,
+        "--mock",
+        mockPath,
+      ]);
+
+      expect(code).toBe(0);
+      expect(stdout()).toContain("1 generated, 0 failed (mocked)");
+      expect(existsSync(join(root, ".testgap/add.testgap.test.ts"))).toBe(true);
+    },
+    120_000,
+  );
+});

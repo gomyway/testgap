@@ -12,6 +12,7 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { ChangedFunction } from "./functions.js";
 import type { ChatMessage, ChatOptions, LlmResult } from "./llm.js";
 import { chatComplete } from "./llm.js";
@@ -52,6 +53,9 @@ export interface GenerateReport {
 
 const MAX_ATTEMPTS = 2;
 const SAMPLE_MAX_LINES = 60;
+
+/** Root of this tool's package, used to locate its own TypeScript install. */
+const TOOL_ROOT = fileURLToPath(new URL("..", import.meta.url));
 const TSC_FLAGS = [
   "--noEmit",
   "--strict",
@@ -224,9 +228,10 @@ Rewrite the complete test file so it type-checks. Reply with the raw TypeScript 
 
 /** Runs `tsc --noEmit` over one file and returns the compiler error lines. */
 export function typeCheck(root: string, file: string): string[] {
+  const bin = join(TOOL_ROOT, "node_modules", "typescript", "bin", "tsc");
   const result = spawnSync(
-    "npx",
-    ["--no-install", "tsc", ...TSC_FLAGS, file],
+    process.execPath,
+    [bin, ...TSC_FLAGS, file],
     { cwd: root, encoding: "utf8", timeout: 120_000 },
   );
   if (result.status === 0) {

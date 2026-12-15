@@ -45,6 +45,11 @@ FIREWORKS_API_KEY=placeholder npx tsx src/cli.ts ping --mock fixtures/mock/ping-
 FIREWORKS_API_KEY=placeholder npx tsx src/cli.ts generate \
   --diff fixtures/basic/pr.diff --root fixtures/basic/head \
   --mock fixtures/mock/generate-responses.json
+
+# generate, then run the generated tests on the head tree
+FIREWORKS_API_KEY=placeholder npx tsx src/cli.ts run \
+  --diff fixtures/basic/pr.diff --root fixtures/basic/head \
+  --mock fixtures/mock/generate-responses.json --no-mutate
 ```
 
 `generate` writes one `<function>.testgap.test.ts` per untested function under
@@ -53,6 +58,15 @@ and gives a failed file one repair retry with the compiler errors fed back.
 When two changed functions share a name, the file name gains a slug of the
 function id so each function still gets exactly one file. The mock run above
 labels its summary `(mocked)`.
+
+`run` generates the tests inside a throwaway copy of the analysed tree and
+spawns `vitest run --reporter=json` there, limited to the
+`.testgap/**/*.testgap.test.ts` files, with a 120 s limit. The analysed tree is
+left byte-for-byte unchanged: no generated file, Vitest cache or report lands
+in it. It prints one line per test and a summary `N generated, M pass on head`.
+A file that fails to collect, a missing report or a failing test makes the
+command print a diagnostic and exit nonzero; `--no-mutate` skips the mutation
+stage.
 
 `ping` exits 2 with `FIREWORKS_API_KEY not set` when the key is absent. When
 `--mock` is used the output line ends in `(mocked)` so the evidence is never

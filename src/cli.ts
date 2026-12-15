@@ -4,6 +4,8 @@
  *
  *   tsx src/cli.ts functions --diff <file> --root <dir>
  *   tsx src/cli.ts analyze   --diff <file> --root <dir>
+ *   tsx src/cli.ts generate  --diff <file> --root <dir> [--mock <responses.json>]
+ *   tsx src/cli.ts run       --diff <file> --root <dir> [--no-mutate]
  *   tsx src/cli.ts ping      [--mock <response.json>] [--model <id>]
  *
  * `functions` prints the changed functions as JSON; `analyze` prints a
@@ -23,6 +25,12 @@ import { changedFunctions } from "./functions.js";
 import { generateTests, type GenerateChat } from "./generate.js";
 import { chatComplete, hasApiKey, LlmError } from "./llm.js";
 import type { ChatOptions } from "./llm.js";
+import {
+  createWorkspace,
+  removeWorkspace,
+  runInWorkspace,
+  type RunReport,
+} from "./runner.js";
 import { analyzeUsage } from "./untested.js";
 
 interface Options {
@@ -31,11 +39,13 @@ interface Options {
   readonly mock: string | null;
   readonly baseUrl: string | null;
   readonly model: string | null;
+  readonly noMutate: boolean;
 }
 
 const USAGE =
-  "usage: cli <functions|analyze|ping> [--diff <file>] [--root <dir>] " +
-  "[--mock <response.json>] [--base-url <url>] [--model <id>]";
+  "usage: cli <functions|analyze|generate|run|ping> [--diff <file>] " +
+  "[--root <dir>] [--mock <response.json>] [--base-url <url>] " +
+  "[--model <id>] [--no-mutate]";
 
 function parseArgs(argv: readonly string[]): {
   command: string;
@@ -50,6 +60,7 @@ function parseArgs(argv: readonly string[]): {
   let mock: string | null = null;
   let baseUrl: string | null = null;
   let model: string | null = null;
+  let noMutate = false;
 
   const valueOf = (index: number, flag: string): string => {
     const value = rest[index + 1];
@@ -76,12 +87,17 @@ function parseArgs(argv: readonly string[]): {
     } else if (arg === "--model") {
       model = valueOf(index, "--model");
       index += 1;
+    } else if (arg === "--no-mutate") {
+      noMutate = true;
     } else {
       throw new Error(`unknown argument: ${arg ?? ""}`);
     }
   }
 
-  return { command, options: { diff, root, mock, baseUrl, model } };
+  return {
+    command,
+    options: { diff, root, mock, baseUrl, model, noMutate },
+  };
 }
 
 function requireDiff(options: Options): string {
@@ -119,6 +135,20 @@ function makeMockFetch(responses: readonly unknown[]): typeof fetch {
     });
   };
   return impl as typeof fetch;
+}
+
+function makeChat(options: Options): {
+  chat: GenerateChat | undefined;
+  mocked: boolean;
+} {
+  if (options.mock === null) {
+    return { chat: undefined, mocked: false };
+  }
+  const fetchImpl = makeMockFetch(loadMockResponses(options.mock));
+  return {
+    chat: async (opts: ChatOptions) => chatComplete({ ...opts, fetchImpl }),
+    mocked: true,
+  };
 }
 
 async function runPing(options: Options): Promise<number> {
@@ -173,7 +203,8 @@ export async function main(argv: readonly string[]): Promise<number> {
   if (
     command !== "functions" &&
     command !== "analyze" &&
-    command !== "generate"
+    command !== "generate" &&
+    command !== "run"
   ) {
     process.stderr.write(`unknown command: ${command}\n`);
     return 2;
@@ -197,22 +228,17 @@ export async function main(argv: readonly string[]): Promise<number> {
   }
 
   const usage = analyzeUsage(root, functions);
+  const targets = usage
+    .filter((entry) => !entry.tested)
+    .map((entry) => entry.function);
+  const { chat, mocked } = makeChat(options);
+  const generateOptions = {
+    ...(chat === undefined ? {} : { chat }),
+    ...(options.model === null ? {} : { model: options.model }),
+  };
 
   if (command === "generate") {
-    const targets = usage
-      .filter((entry) => !entry.tested)
-      .map((entry) => entry.function);
-    let mocked = false;
-    let chat: GenerateChat | undefined;
-    if (options.mock !== null) {
-      mocked = true;
-      const fetchImpl = makeMockFetch(loadMockResponses(options.mock));
-      chat = async (opts: ChatOptions) => chatComplete({ ...opts, fetchImpl });
-    }
-    const report = await generateTests(root, targets, {
-      ...(chat === undefined ? {} : { chat }),
-      ...(options.model === null ? {} : { model: options.model }),
-    });
+    const report = await generateTests(root, targets, generateOptions);
     for (const entry of report.generated) {
       process.stdout.write(
         `wrote ${entry.path} (${entry.func.name}, attempt ${entry.attempts})\n`,
@@ -227,6 +253,70 @@ export async function main(argv: readonly string[]): Promise<number> {
     );
     return report.failures.length === 0 ? 0 : 1;
   }
+
+  // `run` works entirely inside a throwaway copy: generation writes only into
+  // the copy, so the analysed tree stays byte-for-byte unchanged.
+  if (command === "run") {
+    const workspace = createWorkspace(root);
+    try {
+    const report = await generateTests(workspace, targets, generateOptions);
+    for (const entry of report.generated) {
+      process.stdout.write(
+        `wrote ${entry.path} (${entry.func.name}, attempt ${entry.attempts})\n`,
+      );
+    }
+    for (const failure of report.failures) {
+      process.stderr.write(`failed ${failure.func.id}: ${failure.error}\n`);
+    }
+
+    const files = report.generated.map((entry) => entry.path);
+    const runReport: RunReport =
+      files.length > 0
+        ? runInWorkspace(workspace, files)
+        : {
+            results: [],
+            passed: 0,
+            failed: 0,
+            skipped: 0,
+            collectionErrors: [],
+            exitCode: 0,
+            timedOut: false,
+            output: "",
+            ok: true,
+          };
+    for (const test of runReport.results) {
+      process.stdout.write(
+        `${test.status.toUpperCase()} ${test.file} > ${test.name} (${Math.round(test.durationMs)}ms)\n`,
+      );
+      for (const message of test.failureMessages) {
+        process.stderr.write(`${message}\n`);
+      }
+    }
+    for (const failure of runReport.collectionErrors) {
+      process.stderr.write(
+        `ERROR ${failure.file.length > 0 ? failure.file : "vitest"}: ${failure.message}\n`,
+      );
+    }
+    if (runReport.timedOut) {
+      process.stderr.write("vitest run timed out\n");
+    }
+    const suffix = mocked ? " (mocked)" : "";
+    process.stdout.write(
+      `${report.generated.length} generated, ${runReport.passed} pass on head${suffix}\n`,
+    );
+    if (runReport.collectionErrors.length > 0) {
+      process.stdout.write(
+        `${runReport.collectionErrors.length} collection error(s)\n`,
+      );
+    }
+    if (options.noMutate) {
+      process.stdout.write("mutation stage skipped (--no-mutate)\n");
+    }
+    return runReport.ok && report.failures.length === 0 ? 0 : 1;
+  } finally {
+    removeWorkspace(workspace);
+  }
+}
 
   const untested = usage
     .filter((entry) => !entry.tested)
