@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>TestGap demo</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+      }
+      :root,
+      body {
+        margin: 0;
+        font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+        background: #0f1115;
+        color: #e8eaf0;
+      }
+      main {
+        max-width: 780px;
+        margin: 0 auto;
+        padding: 32px 20px 64px;
+      }
+      h1 {
+        font-size: 1.8rem;
+        margin: 0 0 8px;
+      }
+      p.lead {
+        color: #aab2c5;
+        margin: 0 0 28px;
+        line-height: 1.5;
+      }
+      fieldset {
+        border: 1px solid #2a2f3a;
+        border-radius: 10px;
+        padding: 16px;
+        margin: 0 0 18px;
+      }
+      legend {
+        padding: 0 6px;
+        color: #aab2c5;
+      }
+      label.choice {
+        display: block;
+        padding: 6px 0;
+      }
+      input[type="url"] {
+        width: 100%;
+        box-sizing: border-box;
+        margin-top: 10px;
+        padding: 10px 12px;
+        border-radius: 8px;
+        border: 1px solid #2a2f3a;
+        background: #171a21;
+        color: inherit;
+        font: inherit;
+      }
+      button {
+        padding: 10px 18px;
+        border-radius: 8px;
+        border: 0;
+        background: #6d5efc;
+        color: #fff;
+        font: inherit;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      button:disabled {
+        opacity: 0.55;
+        cursor: default;
+      }
+      section.status {
+        margin-top: 26px;
+        padding: 16px;
+        border-radius: 10px;
+        border: 1px solid #2a2f3a;
+        background: #14171e;
+      }
+      .row {
+        display: flex;
+        gap: 12px;
+        flex-wrap: wrap;
+        align-items: baseline;
+      }
+      .pill {
+        display: inline-block;
+        padding: 2px 10px;
+        border-radius: 999px;
+        background: #232838;
+        color: #c9d0e3;
+        font-size: 0.85rem;
+      }
+      a {
+        color: #9d92ff;
+      }
+      pre.report {
+        white-space: pre-wrap;
+        word-break: break-word;
+        background: #0b0d11;
+        border: 1px solid #232838;
+        border-radius: 8px;
+        padding: 14px;
+        max-height: 460px;
+        overflow: auto;
+        font-size: 0.85rem;
+        line-height: 1.45;
+      }
+      .muted {
+        color: #8b93a7;
+        font-size: 0.9rem;
+      }
+      .hidden {
+        display: none;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>TestGap demo</h1>
+      <p class="lead">
+        TestGap finds the TypeScript functions a pull request changed but left
+        untested, writes Vitest tests for them with open-weight models, and
+        keeps only the tests that pass on the pull request head and fail on a
+        mutated copy. Demo runs are mock-backed and make no inference call.
+      </p>
+
+      <form id="run-form">
+        <fieldset>
+          <legend>Pick a demo pull request</legend>
+          <label class="choice">
+            <input type="radio" name="demo" value="1" checked /> Demo PR 1 —
+            changed functions already tested (nothing to add)
+          </label>
+          <label class="choice">
+            <input type="radio" name="demo" value="2" /> Demo PR 2 — two
+            untested functions (tests verified)
+          </label>
+          <label class="choice">
+            <input type="radio" name="demo" value="3" /> Demo PR 3 — a vacuous
+            test (dropped)
+          </label>
+          <input
+            type="url"
+            id="pr-url"
+            placeholder="or paste a public pull request URL (analysis only)"
+            aria-label="Public pull request URL"
+          />
+        </fieldset>
+        <button type="submit" id="run-button">Run TestGap</button>
+      </form>
+
+      <section class="status" id="status" aria-live="polite">
+        <div class="row">
+          <strong id="status-title">Idle</strong>
+          <span class="pill" id="status-state">no run yet</span>
+          <span class="muted" id="status-elapsed"></span>
+        </div>
+        <p class="muted" id="status-detail">
+          Pick a demo pull request and press Run.
+        </p>
+        <p class="hidden" id="run-link-row">
+          <a id="run-link" href="#" rel="noopener">Open the Actions run</a>
+        </p>
+      </section>
+
+      <section class="status hidden" id="results">
+        <h2 id="results-title">Report</h2>
+        <p class="muted" id="results-summary"></p>
+        <pre class="report" id="results-body"></pre>
+      </section>
+    </main>
+    <script src="./app.js" type="module"></script>
+  </body>
+</html>
