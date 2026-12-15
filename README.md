@@ -17,31 +17,72 @@ function.
 
 ### GitHub Action
 
-Copy `examples/testgap.yml`. It checks out the pull request without persisting
-credentials and runs the trusted published action, which comments one sticky
-report on the pull request and writes the job summary.
+The complete workflow lives in [`examples/testgap.yml`](examples/testgap.yml):
 
 ```yaml
+name: TestGap
+
+on:
+  pull_request:
+
 permissions:
   contents: read
   pull-requests: write
-steps:
-  - uses: actions/checkout@v4
-    with:
-      fetch-depth: 0
-      persist-credentials: false
-  - uses: gomyway/testgap@public-main
-    with:
-      fireworks-api-key: ${{ secrets.FIREWORKS_API_KEY }}
-      github-token: ${{ secrets.GITHUB_TOKEN }}
+
+jobs:
+  testgap:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # Use the trusted published action, never a copy from the pull request.
+      # The scheduled release publishes the action on this branch; pin the
+      # published commit SHA for production use.
+      - uses: gomyway/testgap@public-main
+        with:
+          fireworks-api-key: ${{ secrets.FIREWORKS_API_KEY }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
 ```
+
+Copy that file into `.github/workflows/` of the repository you want to
+analyse, and add `FIREWORKS_API_KEY` (a Fireworks API key you obtain from the
+provider) as a repository secret — the workflow above shows the placeholder
+reference only, and no key value belongs in the file. The workflow checks out
+the pull request without persisting credentials and runs the trusted
+published action, which comments one sticky report on the pull request and
+writes the job summary.
 
 ### CLI
 
-From a checkout of the repository you want to analyse:
+The package is not on the npm registry. Install it from the GitHub
+repository in one command:
 
 ```sh
-npm install -g testgap
+npm install -g "$(npm pack github:gomyway/testgap | tail -1)"
+```
+
+`npm pack` fetches the repository over git, runs the package's `prepare` step
+(the compiled `dist/` is committed, so the step rebuilds only when it is
+missing), and the install resolves all dependencies from the resulting
+tarball. Verified: installed this way into a temporary npm prefix,
+`testgap --help` prints its usage.
+
+From a clone instead:
+
+```sh
+git clone https://github.com/gomyway/testgap.git
+cd testgap
+npm ci
+npm install -g .
+```
+
+(The global command links into the clone, so keep the directory around.)
+
+Then, from a checkout of the repository you want to analyse:
+
+```sh
 testgap run --base origin/main --head HEAD --format md
 ```
 
@@ -66,6 +107,44 @@ responses, so it needs no key and makes no inference call. Its summary line
 ends in `(mocked)` and it reports verified tests. The fixture is trusted
 in-repo content; when no isolation sandbox is available the demo runs it
 directly, while every normal run fails closed instead.
+
+## Who pays and why
+
+**Target customer.** Teams that maintain TypeScript repositories and review
+pull requests: open-source library maintainers taking outside contributions,
+and internal platform or product teams where every merge into the default
+branch is reviewed. What they buy is reviewer time and regression
+protection — tests that fail when behaviour breaks — not coverage numbers.
+
+**The cost of a missed test gap (estimate).** A changed function that ships
+with no test can break silently: nothing fails until the behaviour is
+exercised in production. As an order-of-magnitude estimate, assume:
+
+- one in twenty merged pull requests leaves a genuinely untested change
+  (replace with your own rate; `testgap analyze` prints it per diff);
+- one in five of those untested changes contains a bug a generated test
+  would have caught;
+- such a bug takes four engineer-hours to notice, reproduce, fix, review
+  and deploy.
+
+At a fully loaded engineer cost of $100 per hour, that is
+1/20 × 1/5 × 4 h × $100 ≈ **$4 of engineering time per merged pull
+request** — before customer-visible impact, data cleanup or downtime, which
+vary by product and can dominate the figure. All three inputs above are
+assumptions, not measurements; the arithmetic is only as good as the numbers
+you substitute.
+
+**Indicative pricing.** *(indicative, not final — nothing is being sold at
+these numbers today)*
+
+- **GitHub Action, bring your own key — no charge from us.** You run the
+  action in your CI with your own Fireworks key and pay the provider
+  directly. At the tool's approximate public list price for the default
+  model ($0.20 per 1M tokens in and out, the table in `src/pricing.ts`), a
+  pull request that sends ~50k prompt and ~5k completion tokens costs about
+  $0.01 in model time — roughly a cent per pull request.
+- **Hosted — an indicative $10 per active private repository per month**,
+  public repositories free. A price to react to, not an offer.
 
 ## Model settings
 
@@ -95,6 +174,11 @@ The demo page picks a demo pull request or analyses a pasted public pull
 request URL. When no model key is live it falls back to a labelled recording:
 the banner says when the run was recorded and whether that recording came from
 a real or a mocked run. The recordings shipped today are labelled mocked.
+
+A worked example of the full loop on a real public diff, with its captured CLI
+output and run-log line, is in
+[`examples/real-diffs/ky-pr-867`](examples/real-diffs/ky-pr-867/README.md);
+that run was mocked (offline scripted responder, no model call).
 
 ## How it was built
 
