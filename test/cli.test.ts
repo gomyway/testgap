@@ -135,12 +135,14 @@ describe("cli run", () => {
         root,
         "--mock",
         mockPath,
-        "--no-mutate",
       ]);
 
       expect(code).toBe(0);
-      expect(stdout()).toContain("1 generated, 1 pass on head (mocked)");
+      expect(stdout()).toContain(
+        "1 generated, 1 pass on head, 1 verified, 0 dropped (mocked)",
+      );
       expect(stdout()).toContain("PASSED .testgap/add.testgap.test.ts");
+      expect(stdout()).toContain("MUTANT KILLED src/math.ts#add#");
 
       // The sentinel and the rest of the tree are exactly as before: no
       // generated file and no Vitest artifact landed in the analysed root.
@@ -180,6 +182,90 @@ describe("cli run", () => {
       expect(stderr()).toContain("boom at collection");
       expect(stdout()).toContain("0 pass on head (mocked)");
       expect(stdout()).toContain("1 collection error(s)");
+    },
+    120_000,
+  );
+
+  it(
+    "does not verify a failing baseline and keeps a healthy sibling verified",
+    async () => {
+      const source = [
+        "export function add(a: number, b: number): number {",
+        "  return a + b;",
+        "}",
+        "",
+        "export function sub(a: number, b: number): number {",
+        "  return a - b;",
+        "}",
+        "",
+      ].join("\n");
+      const diff = [
+        "diff --git a/src/math.ts b/src/math.ts",
+        "new file mode 100644",
+        "--- /dev/null",
+        "+++ b/src/math.ts",
+        "@@ -0,0 +1,7 @@",
+        "+export function add(a: number, b: number): number {",
+        "+  return a + b;",
+        "+}",
+        "+",
+        "+export function sub(a: number, b: number): number {",
+        "+  return a - b;",
+        "+}",
+        "",
+      ].join("\n");
+      const healthy = [
+        'import { expect, it } from "vitest";',
+        'import { add } from "../src/math.js";',
+        "",
+        'it("adds", () => {',
+        "  expect(add(1, 2)).toBe(3);",
+        "});",
+        "",
+      ].join("\n");
+      const wrong = [
+        'import { expect, it } from "vitest";',
+        'import { sub } from "../src/math.js";',
+        "",
+        'it("expects the wrong value", () => {',
+        "  expect(sub(5, 3)).toBe(99);",
+        "});",
+        "",
+      ].join("\n");
+
+      const root = mkdtempSync(join(tmpdir(), "testgap-cli-"));
+      temporaryRoots.push(root);
+      mkdirSync(join(root, "src"), { recursive: true });
+      writeFileSync(join(root, "src/math.ts"), source);
+      const diffPath = join(root, "pr.diff");
+      writeFileSync(diffPath, diff);
+      const mockPath = join(root, "mock.json");
+      writeFileSync(
+        mockPath,
+        JSON.stringify({
+          responses: [chatResponse(healthy), chatResponse(wrong)],
+        }),
+      );
+
+      const code = await main([
+        "run",
+        "--diff",
+        diffPath,
+        "--root",
+        root,
+        "--mock",
+        mockPath,
+      ]);
+
+      expect(code).toBe(1);
+      expect(stdout()).toContain(
+        "2 generated, 1 pass on head, 1 verified, 0 dropped, 1 failed baseline (mocked)",
+      );
+      expect(stdout()).toContain("MUTANT KILLED src/math.ts#add#");
+      expect(stdout()).not.toContain("#sub#m");
+      expect(stderr()).toContain(
+        "ERROR baseline .testgap/sub.testgap.test.ts",
+      );
     },
     120_000,
   );

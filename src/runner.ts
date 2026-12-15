@@ -26,6 +26,8 @@ import {
 import { tmpdir } from "node:os";
 import { basename, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { ChangedFunction } from "./functions.js";
+import { mutateFunction, type Mutant } from "./mutate.js";
 
 /** Default wall-clock limit for one Vitest run. */
 export const DEFAULT_TIMEOUT_MS = 120_000;
@@ -299,6 +301,118 @@ export function runTests(
   const workspace = createWorkspace(root);
   try {
     return runInWorkspace(workspace, files, options);
+  } finally {
+    removeWorkspace(workspace);
+  }
+}
+
+/** A generated test file paired with the function it targets. */
+export interface MutationEntry {
+  readonly func: ChangedFunction;
+  readonly testFile: string;
+}
+
+/** Result of checking one generated test file against its function's mutants. */
+export interface MutationOutcome {
+  readonly functionId: string;
+  readonly testFile: string;
+  /** Whether the test passed on the unmutated module. */
+  readonly baselinePassed: boolean;
+  readonly mutants: readonly Mutant[];
+  /** Mutants the test caught (it failed on them). */
+  readonly killed: readonly string[];
+  /** Mutants the test did not catch (it still passed). */
+  readonly survived: readonly string[];
+  /** True when the test passed on head and failed on at least one mutant. */
+  readonly verified: boolean;
+  /** Mutant runs that could not be evaluated at all. */
+  readonly errors: readonly string[];
+}
+
+/**
+ * Checks each generated test against the mutants of its target function inside
+ * an existing workspace, restoring the module after every mutant.
+ *
+ * Each file is first run on the unmutated module. Only a file whose baseline
+ * run passes can earn a kill; a file that fails on the unchanged head is
+ * reported as a failed baseline and never checked against mutants, so a broken
+ * test cannot be mistaken for a bug-catching one. A test that passes on every
+ * mutant is vacuous and must be dropped by the caller.
+ */
+export function verifyInWorkspace(
+  workspace: string,
+  entries: readonly MutationEntry[],
+  options: RunOptions = {},
+): MutationOutcome[] {
+  const outcomes: MutationOutcome[] = [];
+  for (const entry of entries) {
+    const modulePath = join(workspace, entry.func.file);
+    const original = readFileSync(modulePath, "utf8");
+
+    const baseline = runInWorkspace(workspace, [entry.testFile], options);
+    const baselinePassed =
+      baseline.ok && baseline.passed > 0 && baseline.failed === 0;
+    if (!baselinePassed) {
+      outcomes.push({
+        functionId: entry.func.id,
+        testFile: entry.testFile,
+        baselinePassed: false,
+        mutants: [],
+        killed: [],
+        survived: [],
+        verified: false,
+        errors: baseline.collectionErrors.map((failure) => failure.message),
+      });
+      continue;
+    }
+
+    const mutants = mutateFunction(original, entry.func);
+    const killed: string[] = [];
+    const survived: string[] = [];
+    const errors: string[] = [];
+
+    for (const mutant of mutants) {
+      writeFileSync(modulePath, mutant.mutatedSource);
+      try {
+        const report = runInWorkspace(workspace, [entry.testFile], options);
+        if (report.failed > 0) {
+          killed.push(mutant.id);
+        } else if (!report.ok) {
+          const message =
+            report.collectionErrors[0]?.message ??
+            (report.timedOut ? "run timed out" : "mutant run failed");
+          errors.push(`${mutant.id}: ${message}`);
+        } else {
+          survived.push(mutant.id);
+        }
+      } finally {
+        writeFileSync(modulePath, original);
+      }
+    }
+
+    outcomes.push({
+      functionId: entry.func.id,
+      testFile: entry.testFile,
+      baselinePassed: true,
+      mutants,
+      killed,
+      survived,
+      verified: killed.length > 0,
+      errors,
+    });
+  }
+  return outcomes;
+}
+
+/** Convenience wrapper around `verifyInWorkspace` that owns its workspace. */
+export function verifyGeneratedTests(
+  root: string,
+  entries: readonly MutationEntry[],
+  options: RunOptions = {},
+): MutationOutcome[] {
+  const workspace = createWorkspace(root);
+  try {
+    return verifyInWorkspace(workspace, entries, options);
   } finally {
     removeWorkspace(workspace);
   }

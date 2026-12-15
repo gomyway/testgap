@@ -17,8 +17,8 @@
  * instead of the network, and labels the output as mocked.
  */
 
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { readFileSync, rmSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseUnifiedDiff } from "./diff.js";
 import { changedFunctions } from "./functions.js";
@@ -29,6 +29,7 @@ import {
   createWorkspace,
   removeWorkspace,
   runInWorkspace,
+  verifyInWorkspace,
   type RunReport,
 } from "./runner.js";
 import { analyzeUsage } from "./untested.js";
@@ -300,9 +301,53 @@ export async function main(argv: readonly string[]): Promise<number> {
     if (runReport.timedOut) {
       process.stderr.write("vitest run timed out\n");
     }
+
+    let verified = 0;
+    let dropped = 0;
+    let failedBaseline = 0;
+    if (!options.noMutate && report.generated.length > 0) {
+      const entries = report.generated.map((entry) => ({
+        func: entry.func,
+        testFile: entry.path,
+      }));
+      const outcomes = verifyInWorkspace(workspace, entries);
+      for (const outcome of outcomes) {
+        for (const mutant of outcome.mutants) {
+          const state = outcome.killed.includes(mutant.id)
+            ? "KILLED"
+            : outcome.survived.includes(mutant.id)
+              ? "SURVIVED"
+              : "ERROR";
+          process.stdout.write(
+            `MUTANT ${state} ${mutant.id} (${mutant.description})\n`,
+          );
+        }
+        for (const error of outcome.errors) {
+          process.stderr.write(`ERROR mutant ${error}\n`);
+        }
+        if (!outcome.baselinePassed) {
+          failedBaseline += 1;
+          process.stderr.write(
+            `ERROR baseline ${outcome.testFile}: failed on the unchanged head, not verified\n`,
+          );
+          rmSync(join(workspace, outcome.testFile), { force: true });
+        } else if (outcome.verified) {
+          verified += 1;
+        } else {
+          dropped += 1;
+          rmSync(join(workspace, outcome.testFile), { force: true });
+        }
+      }
+    }
+
     const suffix = mocked ? " (mocked)" : "";
+    const headSummary = `${report.generated.length} generated, ${runReport.passed} pass on head`;
+    const baselineSummary =
+      failedBaseline > 0 ? `, ${failedBaseline} failed baseline` : "";
     process.stdout.write(
-      `${report.generated.length} generated, ${runReport.passed} pass on head${suffix}\n`,
+      options.noMutate
+        ? `${headSummary}${suffix}\n`
+        : `${headSummary}, ${verified} verified, ${dropped} dropped${baselineSummary}${suffix}\n`,
     );
     if (runReport.collectionErrors.length > 0) {
       process.stdout.write(
@@ -312,7 +357,11 @@ export async function main(argv: readonly string[]): Promise<number> {
     if (options.noMutate) {
       process.stdout.write("mutation stage skipped (--no-mutate)\n");
     }
-    return runReport.ok && report.failures.length === 0 ? 0 : 1;
+    return runReport.ok &&
+      report.failures.length === 0 &&
+      failedBaseline === 0
+      ? 0
+      : 1;
   } finally {
     removeWorkspace(workspace);
   }

@@ -63,10 +63,17 @@ labels its summary `(mocked)`.
 spawns `vitest run --reporter=json` there, limited to the
 `.testgap/**/*.testgap.test.ts` files, with a 120 s limit. The analysed tree is
 left byte-for-byte unchanged: no generated file, Vitest cache or report lands
-in it. It prints one line per test and a summary `N generated, M pass on head`.
-A file that fails to collect, a missing report or a failing test makes the
-command print a diagnostic and exit nonzero; `--no-mutate` skips the mutation
-stage.
+in it. It prints one line per test and a summary
+`N generated, M pass on head, V verified, D dropped`.
+
+A generated test is kept only when it passes on the unchanged head and fails
+on at least one mutant of its target function (`src/mutate.ts` makes up to six
+single-edit mutants per function: flipped comparisons and arithmetic, flipped
+booleans, numeric literals changed by one, and returned expressions replaced
+by `undefined`). A test that fails on the unchanged head is reported as a
+failed baseline, is never checked against mutants, and makes the command exit
+nonzero. A file that fails to collect, a missing report or a failing test also
+exits nonzero with a diagnostic. `--no-mutate` skips the mutation stage.
 
 `ping` exits 2 with `FIREWORKS_API_KEY not set` when the key is absent. When
 `--mock` is used the output line ends in `(mocked)` so the evidence is never
