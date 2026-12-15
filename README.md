@@ -163,7 +163,8 @@ these numbers today)*
 - The runtime model id is pinned in one place, `src/config.ts`, and recorded
   in `docs/runtime-model.md` (which id the runtime accepted and what the
   response reported, per probe date). Override it for a run with the
-  `TESTGAP_MODEL` environment variable.
+  `TESTGAP_MODEL` environment variable. The exact model id the app sends at
+  runtime by default is `accounts/fireworks/models/llama-v3p1-8b-instruct`.
 - No credential lives in the repository: real model runs read the key from the
   environment only.
 - The coding agent itself ran through Fireworks Nexus on the Nexus Auto route;
@@ -199,6 +200,14 @@ A **real live run** on the same input exists in
 demo page replays it from its recording
 [`web/recordings/pr-867.json`](web/recordings/pr-867.json) under the label
 LIVE.
+
+When no valid key is available — missing, empty, or rejected by the provider —
+the demo does not show an error page: it loads that recorded canonical run and
+plays it end to end with a visible banner saying it is a recorded run, not a
+live call, with the recording date, the provider-reported model and the reason.
+To run live instead, put your own key in the environment (`export
+FIREWORKS_API_KEY` from your shell) and run the CLI or the Action; no key is
+ever stored in this repository or in the page.
 
 ## How it was built
 

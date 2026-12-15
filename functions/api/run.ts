@@ -5,6 +5,14 @@ interface Env {
 const DEMO_REPO = "gomyway/testgap-demo";
 const WORKFLOW_FILE = "testgap.yml";
 const DEMO_PRS = [1, 2, 3];
+const CANONICAL_RECORDING = "/recordings/pr-867.json";
+
+function fallback(reason: "no key" | "key rejected"): Response {
+  return json(
+    { fallback: true, reason, recording: CANONICAL_RECORDING },
+    200,
+  );
+}
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -47,10 +55,7 @@ export const onRequestPost = async (context: {
 }): Promise<Response> => {
   const { request, env } = context;
   if (env.GH_TOKEN === undefined || env.GH_TOKEN.length === 0) {
-    return json(
-      { error: "run dispatch is not configured on this deployment" },
-      503,
-    );
+    return fallback("no key");
   }
 
   let body: { pr?: unknown };
@@ -72,6 +77,9 @@ export const onRequestPost = async (context: {
     `/repos/${DEMO_REPO}/actions/workflows/${WORKFLOW_FILE}/runs?per_page=10`,
   );
   if (!activeResponse.ok) {
+    if (activeResponse.status === 401 || activeResponse.status === 403) {
+      return fallback("key rejected");
+    }
     return json(
       { error: "could not read workflow runs", status: activeResponse.status },
       502,
@@ -101,6 +109,9 @@ export const onRequestPost = async (context: {
     },
   );
   if (!dispatched.ok) {
+    if (dispatched.status === 401 || dispatched.status === 403) {
+      return fallback("key rejected");
+    }
     return json(
       { error: "could not dispatch the workflow", status: dispatched.status },
       502,

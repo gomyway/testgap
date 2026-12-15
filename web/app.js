@@ -12,6 +12,13 @@
 //
 // The page is static and holds no credentials.
 
+import {
+  CANONICAL_RECORDING_URL,
+  canonicalBannerText,
+  classifyRunResponse,
+  fallbackReason,
+} from "./fallback.js";
+
 const DEMO_REPO = "gomyway/testgap-demo";
 const WORKFLOW_FILE = "testgap.yml";
 const COMMENT_MARKER = "<!-- testgap-action -->";
@@ -331,29 +338,78 @@ async function showReport(prNumber) {
   }
 }
 
-function runDemo(prNumber) {
-  if (MODE !== "live") {
-    playRecording(prNumber);
-    return;
+async function playCanonicalFallback(reason) {
+  stopTimers();
+  statusElapsed.textContent = "";
+  try {
+    const response = await fetch(CANONICAL_RECORDING_URL);
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+    const recording = await response.json();
+    banner.classList.remove("hidden");
+    bannerText.textContent = canonicalBannerText(recording, reason);
+    setStatus(
+      "Recorded run",
+      "recorded",
+      reason === "no key"
+        ? "No model key is configured, so the canonical saved run is playing."
+        : "The model key was rejected, so the canonical saved run is playing.",
+    );
+    renderRecording(recording);
+  } catch (error) {
+    hideBanner();
+    setStatus("No recording available", "error", error.message);
   }
+}
+
+async function startLiveRun(prNumber) {
   stopTimers();
   hideBanner();
   results.classList.add("hidden");
+  statusElapsed.textContent = "";
+  if (config.liveBackend !== true) {
+    await playCanonicalFallback(fallbackReason({ keyPresent: false }));
+    return;
+  }
+  setStatus(
+    "Starting a live run",
+    "starting",
+    "Asking the demo backend to dispatch the workflow.",
+  );
+  let response;
+  try {
+    response = await fetch("./api/run", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ pr: prNumber }),
+    });
+  } catch {
+    await playCanonicalFallback(fallbackReason({ keyPresent: false }));
+    return;
+  }
+  let payload = null;
+  try {
+    payload = await response.json();
+  } catch {
+    payload = null;
+  }
+  const decision = classifyRunResponse(response.status, payload);
+  if (decision.fallback) {
+    await playCanonicalFallback(decision.reason);
+    return;
+  }
   const since = Date.now();
   setStatus(
     "Opening the workflow dispatch page",
     "starting",
     "Choose the pull request in the new tab, then keep this page open.",
   );
-  statusElapsed.textContent = "";
   window.open(`https://github.com/${DEMO_REPO}/actions/workflows/${WORKFLOW_FILE}`, "_blank", "noopener");
   const attempt = () => {
     pollForRun(prNumber, since).catch((error) => {
       if (FALLBACK_STATUSES.has(error.status)) {
-        playRecording(
-          prNumber,
-          `live run unavailable (HTTP ${error.status}); showing the recording`,
-        );
+        playCanonicalFallback(fallbackReason({ keyPresent: true, status: error.status }));
         return;
       }
       setStatus("Waiting for the run", "retrying", error.message);
@@ -361,6 +417,16 @@ function runDemo(prNumber) {
   };
   poller = setInterval(attempt, POLL_MS);
   attempt();
+}
+
+function runDemo(prNumber) {
+  if (MODE !== "live") {
+    playRecording(prNumber);
+    return;
+  }
+  startLiveRun(prNumber).catch((error) => {
+    setStatus("Could not start the run", "error", error.message);
+  });
 }
 
 async function analyzeOnly(owner, repo, number) {

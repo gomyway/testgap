@@ -46,8 +46,8 @@ export const onRequestGet = async (context: {
   const { request, env, params } = context;
   if (env.GH_TOKEN === undefined || env.GH_TOKEN.length === 0) {
     return json(
-      { error: "run status is not configured on this deployment" },
-      503,
+      { fallback: true, reason: "no key", recording: "/recordings/pr-867.json" },
+      200,
     );
   }
   const id = Number(params.id);
@@ -58,6 +58,12 @@ export const onRequestGet = async (context: {
 
   const runResponse = await gh(env, `/repos/${DEMO_REPO}/actions/runs/${id}`);
   if (!runResponse.ok) {
+    if (runResponse.status === 401 || runResponse.status === 403) {
+      return json(
+        { fallback: true, reason: "key rejected", recording: "/recordings/pr-867.json" },
+        200,
+      );
+    }
     return json(
       { error: "could not read the run", status: runResponse.status },
       502,
