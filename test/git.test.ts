@@ -52,7 +52,7 @@ function makeTwoCommitRepo(): string {
   mkdirSync(repo, { recursive: true });
   git(repo, "init", "-q", "-b", "main");
   git(repo, "config", "user.name", "Test");
-  git(repo, "config", "user.email", "test@example.invalid");
+  git(repo, "config", "user.email", "test");
   writeFileSync(join(repo, "value.ts"), "export const value = 1;\n");
   git(repo, "add", "-A");
   git(repo, "commit", "-qm", "base");

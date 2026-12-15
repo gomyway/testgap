@@ -30,7 +30,7 @@ cd "$destination"
 
 git init -q -b main
 git config user.name "Fixture"
-git config user.email "fixture@example.invalid"
+git config user.email "fixture"
 
 cp -R "$root/fixtures/basic/base/." .
 git add -A
