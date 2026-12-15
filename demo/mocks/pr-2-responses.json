@@ -1,0 +1,29 @@
+{
+  "note": "Trusted canned chat-completion responses for demo-pr-2 (mocked; no network).",
+  "responses": [
+    {
+      "model": "accounts/fireworks/models/llama-v3p1-8b-instruct",
+      "choices": [
+        {
+          "message": {
+            "role": "assistant",
+            "content": "import { describe, expect, it } from \"vitest\";\nimport { formatPrice } from \"../src/price.js\";\n\ndescribe(\"formatPrice\", () => {\n  it(\"formats with two decimals\", () => {\n    expect(formatPrice(19.99)).toBe(\"$19.99\");\n  });\n\n  it(\"pads to cents\", () => {\n    expect(formatPrice(2.5)).toBe(\"$2.50\");\n  });\n});\n"
+          }
+        }
+      ],
+      "usage": { "prompt_tokens": 120, "completion_tokens": 80, "total_tokens": 200 }
+    },
+    {
+      "model": "accounts/fireworks/models/llama-v3p1-8b-instruct",
+      "choices": [
+        {
+          "message": {
+            "role": "assistant",
+            "content": "import { describe, expect, it } from \"vitest\";\nimport { percentOf } from \"../src/price.js\";\n\ndescribe(\"percentOf\", () => {\n  it(\"computes a percentage\", () => {\n    expect(percentOf(200, 15)).toBe(30);\n  });\n\n  it(\"handles small amounts\", () => {\n    expect(percentOf(50, 10)).toBe(5);\n  });\n});\n"
+          }
+        }
+      ],
+      "usage": { "prompt_tokens": 118, "completion_tokens": 78, "total_tokens": 196 }
+    }
+  ]
+}

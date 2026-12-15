@@ -105,6 +105,9 @@ function fakeFetch(
   return { fetchImpl, calls };
 }
 
+const BASE_SHA = "0123456789abcdef0123456789abcdef01234567";
+const HEAD_SHA = "89abcdef0123456789abcdef0123456789abcdef";
+
 function makeEnv(
   directory: string,
   overrides: Record<string, string | undefined> = {},
@@ -113,7 +116,7 @@ function makeEnv(
   writeFileSync(
     eventPath,
     JSON.stringify({
-      pull_request: { number: 42, base: { sha: "base-sha" } },
+      pull_request: { number: 42, base: { sha: BASE_SHA } },
     }),
   );
   return {
@@ -168,7 +171,7 @@ describe("runAction", () => {
       const call = seen[0];
       const args = call?.args ?? [];
       expect(args).toContain("run");
-      expect(args[args.indexOf("--base") + 1]).toBe("base-sha");
+      expect(args[args.indexOf("--base") + 1]).toBe(BASE_SHA);
       expect(args[args.indexOf("--head") + 1]).toBe("HEAD");
       expect(args[args.indexOf("--format") + 1]).toBe("json");
       expect(args[args.indexOf("--mock") + 1]).toBe("responses.json");
@@ -396,7 +399,7 @@ describe("runAction", () => {
     30_000,
   );
 
-  it("fails when the event is not a pull request", async () => {
+  it("fails when the event is not a pull request and no dispatch inputs are given", async () => {
     const directory = makeDirectory();
     const eventPath = join(directory, "event.json");
     writeFileSync(eventPath, JSON.stringify({ ref: "refs/heads/main" }));
@@ -412,9 +415,99 @@ describe("runAction", () => {
     );
 
     expect(code).toBe(1);
-    expect(logs.some((line) => line.includes("pull_request events only"))).toBe(
-      true,
-    );
+    expect(
+      logs.some((line) => line.includes("positive pr-number")),
+    ).toBe(true);  });
+
+  it(
+    "uses the selected PR's base, head and number on a dispatch event",
+    async () => {
+      const directory = makeDirectory();
+      const env = makeEnv(directory, {
+        "INPUT_PR-NUMBER": "42",
+        "INPUT_BASE-SHA": BASE_SHA,
+        "INPUT_HEAD-SHA": HEAD_SHA,
+      });
+      // A workflow_dispatch event carries no pull_request block.
+      writeFileSync(
+        env["GITHUB_EVENT_PATH"] ?? "",
+        JSON.stringify({ inputs: { pr: "42" } }),
+      );
+      const argsSeen: string[][] = [];
+      const { fetchImpl, calls } = fakeFetch([]);
+
+      const code = await runAction(env, {
+        ...baseDeps(),
+        fetchImpl,
+        log: () => {},
+        runCli: (args) => {
+          argsSeen.push([...args]);
+          const out = args[args.indexOf("--out") + 1];
+          if (out !== undefined) {
+            writeFileSync(out, REPORT_JSON);
+          }
+          return { status: 0, stderr: "" };
+        },
+      });
+
+      expect(code).toBe(0);
+      const args = argsSeen[0] ?? [];
+      expect(args[args.indexOf("--base") + 1]).toBe(BASE_SHA);
+      expect(args[args.indexOf("--head") + 1]).toBe(HEAD_SHA);
+      const post = calls.find((entry) => entry.method === "POST");
+      expect(post?.url).toContain("/issues/42/comments");
+    },
+    30_000,
+  );
+
+  it("rejects a dispatch pr-number that is not a positive integer", async () => {
+    const directory = makeDirectory();
+    const env = makeEnv(directory, {
+      "INPUT_PR-NUMBER": "12;rm -rf /",
+      "INPUT_BASE-SHA": BASE_SHA,
+    });
+    writeFileSync(env["GITHUB_EVENT_PATH"] ?? "", JSON.stringify({}));
+    const logs: string[] = [];
+    let ran = false;
+
+    const code = await runAction(env, {
+      ...baseDeps(),
+      fetchImpl: fakeFetch([]).fetchImpl,
+      log: (line) => logs.push(line),
+      runCli: () => {
+        ran = true;
+        return { status: 0, stderr: "" };
+      },
+    });
+
+    expect(code).toBe(1);
+    expect(ran).toBe(false);
+    expect(logs.some((line) => line.includes("positive pr-number"))).toBe(true);
+  });
+
+  it("rejects a dispatch base-sha that is not a full object id", async () => {
+    const directory = makeDirectory();
+    const env = makeEnv(directory, {
+      "INPUT_PR-NUMBER": "42",
+      "INPUT_BASE-SHA": "HEAD",
+    });
+    writeFileSync(env["GITHUB_EVENT_PATH"] ?? "", JSON.stringify({}));
+    const logs: string[] = [];
+    let ran = false;
+
+    const code = await runAction(env, {
+      ...baseDeps(),
+      fetchImpl: fakeFetch([]).fetchImpl,
+      log: (line) => logs.push(line),
+      runCli: () => {
+        ran = true;
+        return { status: 0, stderr: "" };
+      },
+    });
+
+    expect(code).toBe(1);
+    expect(ran).toBe(false);
+    expect(logs.some((line) => line.includes("base-sha"))).toBe(true);
   });
 });
 

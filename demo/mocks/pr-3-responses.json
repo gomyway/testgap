@@ -1,0 +1,17 @@
+{
+  "note": "Trusted canned chat-completion response for demo-pr-3 (mocked; no network). The generated test is intentionally vacuous: it passes on the real function and on every mutant, so TestGap drops it.",
+  "responses": [
+    {
+      "model": "accounts/fireworks/models/llama-v3p1-8b-instruct",
+      "choices": [
+        {
+          "message": {
+            "role": "assistant",
+            "content": "import { describe, expect, it } from \"vitest\";\nimport { clampPercent } from \"../src/price.js\";\n\ndescribe(\"clampPercent\", () => {\n  it(\"is defined\", () => {\n    expect(clampPercent).toBeDefined();\n  });\n});\n"
+          }
+        }
+      ],
+      "usage": { "prompt_tokens": 110, "completion_tokens": 40, "total_tokens": 150 }
+    }
+  ]
+}

@@ -180,7 +180,20 @@ async function githubRequest(
   return response.status === 204 ? null : response.json();
 }
 
-/** The login of the account behind `token`, or null when it cannot be read. */
+/** A full git object id (40 hex characters). */
+const OBJECT_ID = /^[0-9a-f]{40}$/i;
+
+function parsePrNumber(value: string | undefined): number | undefined {
+  if (value === undefined || !/^[1-9][0-9]*$/.test(value)) {
+    return undefined;
+  }
+  const number = Number(value);
+  return Number.isSafeInteger(number) ? number : undefined;
+}
+
+/**
+ * The login of the account behind `token`, or null when it cannot be read.
+ */
 async function authenticatedLogin(
   fetchImpl: typeof fetch,
   apiUrl: string,
@@ -269,10 +282,32 @@ export async function runAction(
     log("::error::could not parse the GitHub event");
     return 1;
   }
-  const prNumber = event.pull_request?.number;
-  const baseSha = event.pull_request?.base?.sha;
-  if (prNumber === undefined || baseSha === undefined) {
-    log("::error::TestGap runs on pull_request events only");
+  const prNumber =
+    event.pull_request?.number ??
+    parsePrNumber(input(env, "pr-number"));
+  const baseSha = event.pull_request?.base?.sha ?? input(env, "base-sha");
+  const headRef =
+    event.pull_request?.number !== undefined
+      ? "HEAD"
+      : (input(env, "head-sha") ?? "HEAD");
+  if (
+    prNumber === undefined ||
+    !Number.isSafeInteger(prNumber) ||
+    prNumber <= 0
+  ) {
+    log(
+      "::error::TestGap needs a pull_request event or a positive pr-number input",
+    );
+    return 1;
+  }
+  if (baseSha === undefined || !OBJECT_ID.test(baseSha)) {
+    log(
+      "::error::TestGap needs a full 40-character base-sha input (or a pull_request event)",
+    );
+    return 1;
+  }
+  if (headRef !== "HEAD" && !OBJECT_ID.test(headRef)) {
+    log("::error::head-sha must be a full 40-character commit SHA");
     return 1;
   }
 
@@ -316,6 +351,9 @@ export async function runAction(
   }
 
   fetchBase(workspace, baseSha, log);
+  if (headRef !== "HEAD") {
+    fetchBase(workspace, headRef, log);
+  }
 
   const reportDirectory = mkdtempSync(join(tmpdir(), "testgap-action-"));
   // A private home/temp for the trusted CLI process, outside the PR checkout.
@@ -327,7 +365,7 @@ export async function runAction(
       "--base",
       baseSha,
       "--head",
-      "HEAD",
+      headRef,
       "--format",
       "json",
       "--out",

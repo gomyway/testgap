@@ -306,6 +306,14 @@ async function githubRequest(fetchImpl, url, token, init = {}) {
   }
   return response.status === 204 ? null : response.json();
 }
+var OBJECT_ID = /^[0-9a-f]{40}$/i;
+function parsePrNumber(value) {
+  if (value === void 0 || !/^[1-9][0-9]*$/.test(value)) {
+    return void 0;
+  }
+  const number = Number(value);
+  return Number.isSafeInteger(number) ? number : void 0;
+}
 async function authenticatedLogin(fetchImpl, apiUrl, token) {
   try {
     const user = await githubRequest(
@@ -358,10 +366,23 @@ async function runAction(env, deps = {}) {
     log("::error::could not parse the GitHub event");
     return 1;
   }
-  const prNumber = event.pull_request?.number;
-  const baseSha = event.pull_request?.base?.sha;
-  if (prNumber === void 0 || baseSha === void 0) {
-    log("::error::TestGap runs on pull_request events only");
+  const prNumber = event.pull_request?.number ?? parsePrNumber(input(env, "pr-number"));
+  const baseSha = event.pull_request?.base?.sha ?? input(env, "base-sha");
+  const headRef = event.pull_request?.number !== void 0 ? "HEAD" : input(env, "head-sha") ?? "HEAD";
+  if (prNumber === void 0 || !Number.isSafeInteger(prNumber) || prNumber <= 0) {
+    log(
+      "::error::TestGap needs a pull_request event or a positive pr-number input"
+    );
+    return 1;
+  }
+  if (baseSha === void 0 || !OBJECT_ID.test(baseSha)) {
+    log(
+      "::error::TestGap needs a full 40-character base-sha input (or a pull_request event)"
+    );
+    return 1;
+  }
+  if (headRef !== "HEAD" && !OBJECT_ID.test(headRef)) {
+    log("::error::head-sha must be a full 40-character commit SHA");
     return 1;
   }
   const workspace = env["GITHUB_WORKSPACE"] ?? process.cwd();
@@ -397,6 +418,9 @@ ${note}
     return 0;
   }
   fetchBase(workspace, baseSha, log);
+  if (headRef !== "HEAD") {
+    fetchBase(workspace, headRef, log);
+  }
   const reportDirectory = mkdtempSync2(join4(tmpdir2(), "testgap-action-"));
   const homeDirectory = mkdtempSync2(join4(tmpdir2(), "testgap-home-"));
   const reportPath = join4(reportDirectory, "report.json");
@@ -406,7 +430,7 @@ ${note}
       "--base",
       baseSha,
       "--head",
-      "HEAD",
+      headRef,
       "--format",
       "json",
       "--out",

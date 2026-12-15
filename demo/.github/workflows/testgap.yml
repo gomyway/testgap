@@ -1,0 +1,76 @@
+name: TestGap
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number to analyse
+        required: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  testgap:
+    runs-on: ubuntu-latest
+    steps:
+      # The workflow revision is trusted; its mock fixtures are preserved
+      # before any PR code is checked out.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: pr
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ inputs.pr }}
+        run: |
+          case "$PR_NUMBER" in
+            ''|*[!0-9]*)
+              echo "pr must be a positive decimal number" >&2
+              exit 1
+              ;;
+          esac
+          if [ "$PR_NUMBER" -le 0 ]; then
+            echo "pr must be a positive decimal number" >&2
+            exit 1
+          fi
+          response=$(gh pr view "$PR_NUMBER" --json baseRefOid,headRefOid,headRefName)
+          base=$(printf '%s' "$response" | jq -r '.baseRefOid')
+          head=$(printf '%s' "$response" | jq -r '.headRefOid')
+          branch=$(printf '%s' "$response" | jq -r '.headRefName')
+          case "$base" in
+            *[!0-9a-f]* | '') echo "base is not a full commit SHA" >&2; exit 1 ;;
+          esac
+          case "$head" in
+            *[!0-9a-f]* | '') echo "head is not a full commit SHA" >&2; exit 1 ;;
+          esac
+          if [ "${#base}" -ne 40 ] || [ "${#head}" -ne 40 ]; then
+            echo "base and head must be full 40-character commit SHAs" >&2
+            exit 1
+          fi
+          case "$branch" in
+            demo-pr-3) mock=mocks/pr-3-responses.json ;;
+            *) mock=mocks/pr-2-responses.json ;;
+          esac
+          mock_copy=$(mktemp)
+          cp "$mock" "$mock_copy"
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "head=$head" >> "$GITHUB_OUTPUT"
+          echo "mock=$mock_copy" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.pr.outputs.head }}
+          fetch-depth: 0
+          persist-credentials: false
+      # The trusted published action; never a copy from the pull request.
+      # Demo runs are mock-backed, so the key input is a placeholder.
+      - uses: gomyway/testgap@public-main
+        with:
+          fireworks-api-key: dummy-not-used-for-mock-runs
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          pr-number: ${{ inputs.pr }}
+          base-sha: ${{ steps.pr.outputs.base }}
+          head-sha: ${{ steps.pr.outputs.head }}
+          mock-responses: ${{ steps.pr.outputs.mock }}

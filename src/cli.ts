@@ -401,6 +401,9 @@ async function runCommand(
       );
       return 2;
     }
+    if (targets.length === 0 && options.format === null) {
+      process.stdout.write("nothing to add\n");
+    }
     const runOptions: RunOptions = { sandbox, allowUnsandboxed };
     const workspace = createWorkspace(root);
     try {

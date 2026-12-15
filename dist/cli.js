@@ -1803,6 +1803,9 @@ async function runCommand(command, options, root, diffText) {
       );
       return 2;
     }
+    if (targets.length === 0 && options.format === null) {
+      process.stdout.write("nothing to add\n");
+    }
     const runOptions = { sandbox, allowUnsandboxed };
     const workspace = createWorkspace(root);
     try {

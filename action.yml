@@ -14,6 +14,15 @@ inputs:
     description: Token used to write the pull request comment.
     required: false
     default: ${{ github.token }}
+  pr-number:
+    description: Pull request number when the workflow is not a pull_request event (e.g. workflow_dispatch).
+    required: false
+  base-sha:
+    description: Base commit SHA for a non-pull_request event.
+    required: false
+  head-sha:
+    description: Head commit SHA to analyse for a non-pull_request event (default HEAD).
+    required: false
   mock-responses:
     description: Testing only. Canned chat-completion JSON used instead of the network.
     required: false
