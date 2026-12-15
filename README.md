@@ -40,7 +40,19 @@ npx tsx src/cli.ts ping
 
 # same, answered from a canned response instead of the network
 FIREWORKS_API_KEY=placeholder npx tsx src/cli.ts ping --mock fixtures/mock/ping-response.json
+
+# write a Vitest file for each untested changed function
+FIREWORKS_API_KEY=placeholder npx tsx src/cli.ts generate \
+  --diff fixtures/basic/pr.diff --root fixtures/basic/head \
+  --mock fixtures/mock/generate-responses.json
 ```
+
+`generate` writes one `<function>.testgap.test.ts` per untested function under
+`.testgap/` inside the analysed root, type-checks each file with `tsc --noEmit`
+and gives a failed file one repair retry with the compiler errors fed back.
+When two changed functions share a name, the file name gains a slug of the
+function id so each function still gets exactly one file. The mock run above
+labels its summary `(mocked)`.
 
 `ping` exits 2 with `FIREWORKS_API_KEY not set` when the key is absent. When
 `--mock` is used the output line ends in `(mocked)` so the evidence is never

@@ -20,7 +20,9 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseUnifiedDiff } from "./diff.js";
 import { changedFunctions } from "./functions.js";
+import { generateTests, type GenerateChat } from "./generate.js";
 import { chatComplete, hasApiKey, LlmError } from "./llm.js";
+import type { ChatOptions } from "./llm.js";
 import { analyzeUsage } from "./untested.js";
 
 interface Options {
@@ -89,6 +91,36 @@ function requireDiff(options: Options): string {
   return options.diff;
 }
 
+function loadMockResponses(path: string): readonly unknown[] {
+  const parsed: unknown = JSON.parse(readFileSync(resolve(path), "utf8"));
+  let responses: readonly unknown[];
+  if (Array.isArray(parsed)) {
+    responses = parsed;
+  } else if (parsed !== null && typeof parsed === "object") {
+    const nested = (parsed as { responses?: unknown }).responses;
+    responses = Array.isArray(nested) ? nested : [parsed];
+  } else {
+    responses = [parsed];
+  }
+  if (responses.length === 0) {
+    throw new Error(`mock fixture ${path} contains no responses`);
+  }
+  return responses;
+}
+
+function makeMockFetch(responses: readonly unknown[]): typeof fetch {
+  let index = 0;
+  const impl = async (): Promise<Response> => {
+    const body = responses[Math.min(index, responses.length - 1)];
+    index += 1;
+    return new Response(JSON.stringify(body), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  return impl as typeof fetch;
+}
+
 async function runPing(options: Options): Promise<number> {
   if (!hasApiKey()) {
     process.stderr.write("FIREWORKS_API_KEY not set\n");
@@ -98,13 +130,8 @@ async function runPing(options: Options): Promise<number> {
   let fetchImpl: typeof fetch | undefined;
   let mocked = false;
   if (options.mock !== null) {
-    const canned = readFileSync(resolve(options.mock), "utf8");
     mocked = true;
-    fetchImpl = async () =>
-      new Response(canned, {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      });
+    fetchImpl = makeMockFetch(loadMockResponses(options.mock));
   }
 
   try {
@@ -143,7 +170,11 @@ export async function main(argv: readonly string[]): Promise<number> {
     return runPing(options);
   }
 
-  if (command !== "functions" && command !== "analyze") {
+  if (
+    command !== "functions" &&
+    command !== "analyze" &&
+    command !== "generate"
+  ) {
     process.stderr.write(`unknown command: ${command}\n`);
     return 2;
   }
@@ -166,6 +197,37 @@ export async function main(argv: readonly string[]): Promise<number> {
   }
 
   const usage = analyzeUsage(root, functions);
+
+  if (command === "generate") {
+    const targets = usage
+      .filter((entry) => !entry.tested)
+      .map((entry) => entry.function);
+    let mocked = false;
+    let chat: GenerateChat | undefined;
+    if (options.mock !== null) {
+      mocked = true;
+      const fetchImpl = makeMockFetch(loadMockResponses(options.mock));
+      chat = async (opts: ChatOptions) => chatComplete({ ...opts, fetchImpl });
+    }
+    const report = await generateTests(root, targets, {
+      ...(chat === undefined ? {} : { chat }),
+      ...(options.model === null ? {} : { model: options.model }),
+    });
+    for (const entry of report.generated) {
+      process.stdout.write(
+        `wrote ${entry.path} (${entry.func.name}, attempt ${entry.attempts})\n`,
+      );
+    }
+    for (const failure of report.failures) {
+      process.stderr.write(`failed ${failure.func.id}: ${failure.error}\n`);
+    }
+    const suffix = mocked ? " (mocked)" : "";
+    process.stdout.write(
+      `${report.generated.length} generated, ${report.failures.length} failed${suffix}\n`,
+    );
+    return report.failures.length === 0 ? 0 : 1;
+  }
+
   const untested = usage
     .filter((entry) => !entry.tested)
     .map((entry) => entry.function.name)
