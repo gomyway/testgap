@@ -1,0 +1,25 @@
+name: TestGap
+description: Generate and verify Vitest tests for the functions a pull request changed but left untested.
+inputs:
+  fireworks-api-key:
+    description: Fireworks API key used to write tests.
+    required: true
+  model:
+    description: Fireworks model id to use (open-weight model under accounts/fireworks/models/).
+    required: false
+  max-functions:
+    description: Analyse at most this many changed-but-untested functions.
+    required: false
+  github-token:
+    description: Token used to write the pull request comment.
+    required: false
+    default: ${{ github.token }}
+  mock-responses:
+    description: Testing only. Canned chat-completion JSON used instead of the network.
+    required: false
+runs:
+  using: node20
+  main: dist/action.js
+branding:
+  icon: check-circle
+  color: purple

@@ -147,7 +147,8 @@ export function buildReportData(facts: ReportFacts): ReportData {
   };
 }
 
-function summaryLine(summary: ReportSummary): string {
+/** One-line summary, identical to the command line's human output. */
+export function summaryLine(summary: ReportSummary): string {
   const parts = [
     `${summary.generated} generated`,
     `${summary.passOnHead} pass on head`,

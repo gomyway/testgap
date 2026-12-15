@@ -28,6 +28,7 @@ import { basename, join, relative, sep } from "node:path";
 import { modulesDirectory, vitestBin } from "./deps.js";
 import type { ChangedFunction } from "./functions.js";
 import { mutateFunction, type Mutant } from "./mutate.js";
+import { sandboxEnv, type Sandbox } from "./sandbox.js";
 
 /** Default wall-clock limit for one Vitest run. */
 export const DEFAULT_TIMEOUT_MS = 120_000;
@@ -91,6 +92,21 @@ export interface RunReport {
 export interface RunOptions {
   /** Hard wall-clock limit. Default 120 s. */
   readonly timeoutMs?: number;
+  /** Isolation mechanism for untrusted tests. Null means none is available. */
+  readonly sandbox?: Sandbox | null;
+  /**
+   * Development escape hatch for trusted local runs. The action never sets
+   * this: without a sandbox the run fails closed.
+   */
+  readonly allowUnsandboxed?: boolean;
+}
+
+/** Thrown when untrusted tests would run without an isolation mechanism. */
+export class IsolationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "IsolationError";
+  }
 }
 
 interface AssertionResult {
@@ -211,28 +227,38 @@ export function runInWorkspace(
     throw new Error("vitest is not installed for this package");
   }
 
+  const sandbox = options.sandbox ?? null;
+  if (sandbox === null && options.allowUnsandboxed !== true) {
+    throw new IsolationError(
+      "no isolation mechanism is available; refusing to run untrusted tests",
+    );
+  }
+
   const reportFile = "vitest-report.json";
-  const result = spawnSync(
-    process.execPath,
-    [
-      bin,
-      "run",
-      "--root",
-      workspace,
-      "--config",
-      "vitest.runner.config.ts",
-      "--reporter=json",
-      "--outputFile",
-      reportFile,
-      ...files,
-    ],
-    {
-      cwd: workspace,
-      encoding: "utf8",
-      timeout: timeoutMs,
-      maxBuffer: 16 * 1024 * 1024,
-    },
-  );
+  const vitestArgs = [
+    bin,
+    "run",
+    "--root",
+    workspace,
+    "--config",
+    "vitest.runner.config.ts",
+    "--reporter=json",
+    "--outputFile",
+    reportFile,
+    ...files,
+  ];
+  const invocation =
+    sandbox === null
+      ? { command: process.execPath, args: vitestArgs }
+      : sandbox.build(workspace, process.execPath, vitestArgs);
+
+  const result = spawnSync(invocation.command, invocation.args, {
+    cwd: workspace,
+    env: sandboxEnv(workspace),
+    encoding: "utf8",
+    timeout: timeoutMs,
+    maxBuffer: 16 * 1024 * 1024,
+  });
 
   const timedOut =
     (result.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT";

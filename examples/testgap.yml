@@ -1,0 +1,24 @@
+name: TestGap
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  testgap:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # Use the trusted published action, never a copy from the pull request.
+      # The scheduled release publishes the action on this branch; pin the
+      # published commit SHA for production use.
+      - uses: gomyway/testgap@public-main
+        with:
+          fireworks-api-key: ${{ secrets.FIREWORKS_API_KEY }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}

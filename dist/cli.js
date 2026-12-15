@@ -1,0 +1,2001 @@
+#!/usr/bin/env node
+
+// src/cli.ts
+import { readFileSync as readFileSync6, realpathSync, rmSync as rmSync5, writeFileSync as writeFileSync4 } from "fs";
+import { dirname as dirname5, join as join9, resolve } from "path";
+import { fileURLToPath as fileURLToPath2 } from "url";
+
+// src/diff.ts
+var HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
+var DIFF_HEADER = /^diff --git "?a\/(.+?)"? "?b\/(.+?)"?$/;
+var NO_NEWLINE_MARKER = "\\ No newline at end of file";
+var RangeCollector = class {
+  ranges = [];
+  add(line) {
+    const last = this.ranges[this.ranges.length - 1];
+    if (last !== void 0 && last.end + 1 === line) {
+      this.ranges[this.ranges.length - 1] = { start: last.start, end: line };
+    } else {
+      this.ranges.push({ start: line, end: line });
+    }
+  }
+  toArray() {
+    return this.ranges.map((range) => ({ start: range.start, end: range.end }));
+  }
+};
+function emptyFile(oldPath, newPath) {
+  return {
+    oldPath,
+    newPath,
+    explicitStatus: null,
+    hunks: [],
+    added: new RangeCollector(),
+    removed: new RangeCollector()
+  };
+}
+function stripPrefix(path, prefix) {
+  if (path === "/dev/null") {
+    return null;
+  }
+  return path.startsWith(prefix) ? path.slice(prefix.length) : path;
+}
+function finishHunk(hunk) {
+  return {
+    oldStart: hunk.oldStart,
+    oldCount: hunk.oldCount,
+    newStart: hunk.newStart,
+    newCount: hunk.newCount,
+    addedRanges: hunk.added.toArray(),
+    removedRanges: hunk.removed.toArray()
+  };
+}
+function finishFile(file) {
+  const status = file.explicitStatus ?? (file.oldPath === null ? "added" : file.newPath === null ? "deleted" : file.oldPath !== file.newPath ? "renamed" : "modified");
+  return {
+    oldPath: file.oldPath,
+    newPath: file.newPath,
+    status,
+    addedRanges: file.added.toArray(),
+    removedRanges: file.removed.toArray(),
+    hunks: file.hunks.map((hunk) => ({ ...hunk }))
+  };
+}
+function parseUnifiedDiff(text) {
+  const files = [];
+  const lines = text.split(/\r?\n/);
+  let file = null;
+  let hunk = null;
+  for (const line of lines) {
+    if (line === NO_NEWLINE_MARKER) {
+      continue;
+    }
+    if (hunk !== null && (hunk.oldRemaining > 0 || hunk.newRemaining > 0)) {
+      const marker = line.charAt(0);
+      if (marker === "+") {
+        hunk.added.add(hunk.newLine);
+        file?.added.add(hunk.newLine);
+        hunk.newLine += 1;
+        hunk.newRemaining -= 1;
+      } else if (marker === "-") {
+        hunk.removed.add(hunk.oldLine);
+        file?.removed.add(hunk.oldLine);
+        hunk.oldLine += 1;
+        hunk.oldRemaining -= 1;
+      } else {
+        hunk.oldLine += 1;
+        hunk.newLine += 1;
+        hunk.oldRemaining -= 1;
+        hunk.newRemaining -= 1;
+      }
+      if (hunk.oldRemaining <= 0 && hunk.newRemaining <= 0) {
+        file?.hunks.push(finishHunk(hunk));
+        hunk = null;
+      }
+      continue;
+    }
+    if (line.startsWith("diff --git ")) {
+      const match = DIFF_HEADER.exec(line);
+      if (match === null) {
+        throw new Error(`Unparseable diff header: ${line}`);
+      }
+      const oldPath = stripPrefix(match[1] ?? "", "a/");
+      const newPath = stripPrefix(match[2] ?? "", "b/");
+      if (file !== null) {
+        files.push(finishFile(file));
+      }
+      file = emptyFile(oldPath, newPath);
+      hunk = null;
+      continue;
+    }
+    if (file === null) {
+      if (line.startsWith("--- ")) {
+        file = emptyFile(stripPrefix(line.slice(4), "a/"), null);
+      }
+      continue;
+    }
+    if (line.startsWith("new file mode")) {
+      file.explicitStatus = "added";
+      file.oldPath = null;
+      continue;
+    }
+    if (line.startsWith("deleted file mode")) {
+      file.explicitStatus = "deleted";
+      file.newPath = null;
+      continue;
+    }
+    if (line.startsWith("rename from ")) {
+      file.explicitStatus = "renamed";
+      file.oldPath = line.slice("rename from ".length);
+      continue;
+    }
+    if (line.startsWith("rename to ")) {
+      file.explicitStatus = "renamed";
+      file.newPath = line.slice("rename to ".length);
+      continue;
+    }
+    if (line.startsWith("--- ")) {
+      file.oldPath = stripPrefix(line.slice(4), "a/");
+      continue;
+    }
+    if (line.startsWith("+++ ")) {
+      file.newPath = stripPrefix(line.slice(4), "b/");
+      continue;
+    }
+    if (line.startsWith("@@")) {
+      const match = HUNK_HEADER.exec(line);
+      if (match === null) {
+        throw new Error(`Unparseable hunk header: ${line}`);
+      }
+      const oldStart = Number(match[1]);
+      const oldCount = match[2] === void 0 ? 1 : Number(match[2]);
+      const newStart = Number(match[3]);
+      const newCount = match[4] === void 0 ? 1 : Number(match[4]);
+      hunk = {
+        oldStart,
+        oldCount,
+        newStart,
+        newCount,
+        oldLine: oldStart,
+        newLine: newStart,
+        oldRemaining: oldCount,
+        newRemaining: newCount,
+        added: new RangeCollector(),
+        removed: new RangeCollector()
+      };
+      if (oldCount === 0 && newCount === 0) {
+        file.hunks.push(finishHunk(hunk));
+        hunk = null;
+      }
+      continue;
+    }
+  }
+  if (hunk !== null && file !== null) {
+    file.hunks.push(finishHunk(hunk));
+  }
+  if (file !== null) {
+    files.push(finishFile(file));
+  }
+  return files;
+}
+
+// src/functions.ts
+import { readFileSync } from "fs";
+import { join } from "path";
+import * as ts from "typescript";
+var SOURCE_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts"];
+var TEST_FILE = /\.(test|spec)\.(ts|tsx|mts|cts)$/;
+function isTestFile(path) {
+  return TEST_FILE.test(path);
+}
+function isSourceFile(path) {
+  return SOURCE_EXTENSIONS.some((extension) => path.endsWith(extension));
+}
+function hasExportModifier(node) {
+  return ts.canHaveModifiers(node) && (ts.getModifiers(node) ?? []).some(
+    (modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword
+  );
+}
+function lineOf(sourceFile, position) {
+  return sourceFile.getLineAndCharacterOfPosition(position).line + 1;
+}
+function spanOf(sourceFile, node) {
+  const start = node.getStart(sourceFile);
+  const end = Math.max(start, node.getEnd() - 1);
+  return {
+    startLine: lineOf(sourceFile, start),
+    endLine: lineOf(sourceFile, end)
+  };
+}
+function makeFunction(file, sourceFile, node, name, kind, className) {
+  const span = spanOf(sourceFile, node);
+  const qualified = className === null ? name : `${className}.${name}`;
+  return {
+    id: `${file}#${qualified}`,
+    file,
+    name,
+    kind,
+    className,
+    startLine: span.startLine,
+    endLine: span.endLine
+  };
+}
+function collectFromStatement(file, sourceFile, statement, out) {
+  if (ts.isFunctionDeclaration(statement)) {
+    if (statement.name !== void 0 && statement.body !== void 0 && hasExportModifier(statement)) {
+      out.push(
+        makeFunction(file, sourceFile, statement, statement.name.text, "function", null)
+      );
+    }
+    return;
+  }
+  if (ts.isVariableStatement(statement)) {
+    if (!hasExportModifier(statement)) {
+      return;
+    }
+    for (const declaration of statement.declarationList.declarations) {
+      const initializer = declaration.initializer;
+      if (initializer !== void 0 && (ts.isArrowFunction(initializer) || ts.isFunctionExpression(initializer)) && ts.isIdentifier(declaration.name)) {
+        out.push(
+          makeFunction(
+            file,
+            sourceFile,
+            declaration,
+            declaration.name.text,
+            "arrow",
+            null
+          )
+        );
+      }
+    }
+    return;
+  }
+  if (ts.isClassDeclaration(statement) && hasExportModifier(statement)) {
+    const className = statement.name?.text ?? "default";
+    for (const member of statement.members) {
+      if (ts.isMethodDeclaration(member) && member.body !== void 0 && !ts.isPrivateIdentifier(member.name) && (ts.isIdentifier(member.name) || ts.isStringLiteral(member.name))) {
+        out.push(
+          makeFunction(
+            file,
+            sourceFile,
+            member,
+            member.name.text,
+            "method",
+            className
+          )
+        );
+      }
+    }
+  }
+}
+function extractFunctions(file, source) {
+  const sourceFile = ts.createSourceFile(
+    file,
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const out = [];
+  for (const statement of sourceFile.statements) {
+    collectFromStatement(file, sourceFile, statement, out);
+  }
+  return out;
+}
+function intersectsRanges(func, ranges) {
+  return ranges.some(
+    (range) => range.start <= func.endLine && func.startLine <= range.end
+  );
+}
+function changedFunctions(root, diff) {
+  const found = [];
+  for (const file of diff) {
+    const path = file.newPath;
+    if (path === null || !isSourceFile(path) || isTestFile(path)) {
+      continue;
+    }
+    const ranges = file.addedRanges.length > 0 ? file.addedRanges : file.removedRanges;
+    if (ranges.length === 0) {
+      continue;
+    }
+    let source;
+    try {
+      source = readFileSync(join(root, path), "utf8");
+    } catch {
+      continue;
+    }
+    for (const func of extractFunctions(path, source)) {
+      if (intersectsRanges(func, ranges)) {
+        found.push(func);
+      }
+    }
+  }
+  return found.sort(
+    (a, b) => a.file.localeCompare(b.file) || a.startLine - b.startLine
+  );
+}
+
+// src/generate.ts
+import { mkdirSync, readFileSync as readFileSync3, rmSync, writeFileSync } from "fs";
+import { dirname as dirname2, join as join3, relative as relative2, sep as sep2 } from "path";
+import * as ts3 from "typescript";
+
+// src/llm.ts
+var LlmError = class extends Error {
+  status;
+  constructor(message, status) {
+    super(message);
+    this.name = "LlmError";
+    this.status = status;
+  }
+};
+var DEFAULT_MODEL = "accounts/fireworks/models/llama-v3p1-8b-instruct";
+var DEFAULT_BASE_URL = "https://api.fireworks.ai/inference/v1";
+var BASE_BACKOFF_MS = 250;
+var MAX_BACKOFF_MS = 4e3;
+function modelId() {
+  const configured = process.env["TESTGAP_MODEL"];
+  return configured !== void 0 && configured.length > 0 ? configured : DEFAULT_MODEL;
+}
+function hasApiKey() {
+  const key = process.env["FIREWORKS_API_KEY"];
+  return key !== void 0 && key.length > 0;
+}
+function backoffMs(attempt) {
+  return Math.min(BASE_BACKOFF_MS * 2 ** attempt, MAX_BACKOFF_MS);
+}
+function readUsage(response) {
+  const usage = response.usage;
+  const promptTokens = usage?.prompt_tokens ?? 0;
+  const completionTokens = usage?.completion_tokens ?? 0;
+  return {
+    promptTokens,
+    completionTokens,
+    totalTokens: usage?.total_tokens ?? promptTokens + completionTokens
+  };
+}
+async function chatComplete(options) {
+  const apiKey = options.apiKey ?? process.env["FIREWORKS_API_KEY"];
+  if (apiKey === void 0 || apiKey.length === 0) {
+    throw new LlmError("FIREWORKS_API_KEY not set", null);
+  }
+  const doFetch = options.fetchImpl ?? fetch;
+  const baseUrl = options.baseUrl ?? process.env["TESTGAP_FIREWORKS_BASE_URL"] ?? DEFAULT_BASE_URL;
+  const url = `${baseUrl.replace(/\/+$/, "")}/chat/completions`;
+  const model = options.model ?? modelId();
+  const maxRetries = options.maxRetries ?? 3;
+  const sleep = options.sleep ?? ((ms) => new Promise((resolve2) => setTimeout(resolve2, ms)));
+  const body = JSON.stringify({
+    model,
+    messages: options.messages,
+    max_tokens: options.maxTokens ?? 256,
+    temperature: options.temperature ?? 0
+  });
+  const started = Date.now();
+  for (let attempt = 0; ; attempt += 1) {
+    const response = await doFetch(url, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${apiKey}`
+      },
+      body
+    });
+    if (response.ok) {
+      const data = await response.json();
+      const text = data.choices?.[0]?.message?.content ?? "";
+      return {
+        text,
+        model: data.model ?? model,
+        usage: readUsage(data),
+        ms: Date.now() - started
+      };
+    }
+    const status = response.status;
+    const retryable = status === 429 || status >= 500;
+    if (retryable && attempt < maxRetries) {
+      await sleep(backoffMs(attempt));
+      continue;
+    }
+    const detail = (await response.text()).slice(0, 500);
+    throw new LlmError(
+      `chat completion failed with HTTP ${status}${detail.length > 0 ? `: ${detail}` : ""}`,
+      status
+    );
+  }
+}
+
+// src/untested.ts
+import { existsSync, readdirSync, readFileSync as readFileSync2 } from "fs";
+import { dirname, join as join2, normalize, relative, sep } from "path";
+import * as ts2 from "typescript";
+var SKIP_DIRECTORIES = /* @__PURE__ */ new Set([
+  "node_modules",
+  ".git",
+  "dist",
+  "coverage",
+  ".testgap"
+]);
+function toPosix(path) {
+  return path.split(sep).join("/");
+}
+function walkFiles(directory) {
+  const entries = readdirSync(directory, {
+    recursive: true,
+    withFileTypes: true
+  });
+  return entries.filter((entry2) => entry2.isFile()).map((entry2) => join2(entry2.parentPath, entry2.name)).filter(
+    (path) => !toPosix(path).split("/").some((segment) => SKIP_DIRECTORIES.has(segment))
+  );
+}
+function findTestFiles(root) {
+  return walkFiles(root).map((path) => toPosix(relative(root, path))).filter((path) => isTestFile(path)).sort();
+}
+function resolveModulePath(root, fromFile, specifier) {
+  if (!specifier.startsWith(".")) {
+    return null;
+  }
+  let base = normalize(join2(dirname(fromFile), specifier));
+  base = toPosix(base);
+  const stripped = base.replace(/\.(m|c)?jsx?$/, "");
+  const candidates = [
+    stripped,
+    `${stripped}.ts`,
+    `${stripped}.tsx`,
+    `${stripped}.mts`,
+    `${stripped}.cts`,
+    `${stripped}/index.ts`,
+    `${stripped}/index.tsx`
+  ];
+  for (const candidate of candidates) {
+    if (isSourceFile(candidate) && existsSync(join2(root, candidate))) {
+      return candidate;
+    }
+  }
+  return null;
+}
+function parseTestFile(root, testFile) {
+  const sourceFile = ts2.createSourceFile(
+    testFile,
+    readFileSync2(join2(root, testFile), "utf8"),
+    ts2.ScriptTarget.Latest,
+    true,
+    ts2.ScriptKind.TS
+  );
+  const byModule = /* @__PURE__ */ new Map();
+  for (const statement of sourceFile.statements) {
+    if (!ts2.isImportDeclaration(statement)) {
+      continue;
+    }
+    const specifier = statement.moduleSpecifier;
+    if (!ts2.isStringLiteral(specifier)) {
+      continue;
+    }
+    const resolved = resolveModulePath(root, testFile, specifier.text);
+    if (resolved === null) {
+      continue;
+    }
+    const imported = byModule.get(resolved) ?? [];
+    byModule.set(resolved, imported);
+    const clause = statement.importClause;
+    if (clause === void 0 || clause.isTypeOnly) {
+      continue;
+    }
+    if (clause.name !== void 0) {
+      imported.push({ importedName: "default", localName: clause.name.text });
+    }
+    const bindings = clause.namedBindings;
+    if (bindings === void 0) {
+      continue;
+    }
+    if (ts2.isNamespaceImport(bindings)) {
+      imported.push({ importedName: "*", localName: bindings.name.text });
+    } else {
+      for (const element of bindings.elements) {
+        if (element.isTypeOnly) {
+          continue;
+        }
+        imported.push({
+          importedName: (element.propertyName ?? element.name).text,
+          localName: element.name.text
+        });
+      }
+    }
+  }
+  return {
+    references: [...byModule.entries()].map(([modulePath, imported]) => ({
+      testFile,
+      modulePath,
+      imported
+    })),
+    calls: collectCallSites(sourceFile)
+  };
+}
+function collectCallSites(sourceFile) {
+  const identifiers = /* @__PURE__ */ new Set();
+  const members = /* @__PURE__ */ new Set();
+  const visit = (node) => {
+    if (ts2.isCallExpression(node)) {
+      const callee = node.expression;
+      if (ts2.isIdentifier(callee)) {
+        identifiers.add(callee.text);
+      } else if (ts2.isPropertyAccessExpression(callee) && ts2.isIdentifier(callee.expression)) {
+        members.add(`${callee.expression.text}.${callee.name.text}`);
+      }
+    }
+    ts2.forEachChild(node, visit);
+  };
+  visit(sourceFile);
+  return { identifiers, members };
+}
+function isCalled(reference, callSites, func) {
+  if (reference.modulePath !== func.file) {
+    return false;
+  }
+  return reference.imported.some((entry2) => {
+    if (entry2.importedName === "*") {
+      return callSites.members.has(`${entry2.localName}.${func.name}`);
+    }
+    return entry2.importedName === func.name && callSites.identifiers.has(entry2.localName);
+  });
+}
+function analyzeUsage(root, functions) {
+  const testFiles = findTestFiles(root);
+  const references = [];
+  for (const testFile of testFiles) {
+    const parsed = parseTestFile(root, testFile);
+    for (const reference of parsed.references) {
+      references.push({ reference, calls: parsed.calls });
+    }
+  }
+  return functions.map((func) => {
+    const testFilesForFunction = references.filter(({ reference, calls }) => isCalled(reference, calls, func)).map(({ reference }) => reference.testFile);
+    return {
+      function: func,
+      testFiles: testFilesForFunction,
+      tested: testFilesForFunction.length > 0
+    };
+  });
+}
+
+// src/generate.ts
+var MAX_ATTEMPTS = 2;
+var SAMPLE_MAX_LINES = 60;
+function toPosix2(path) {
+  return path.split(sep2).join("/");
+}
+function slug(value) {
+  return value.replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+}
+function generatedTestPath(func, siblings = [func]) {
+  const safe = func.name.replace(/[^A-Za-z0-9_]/g, "_");
+  const collision = siblings.some(
+    (other) => other.id !== func.id && other.name === func.name
+  );
+  const fileName = collision ? `${safe}__${slug(func.id)}.testgap.test.ts` : `${safe}.testgap.test.ts`;
+  return toPosix2(join3(".testgap", fileName));
+}
+function resolveTestPaths(functions) {
+  const paths = /* @__PURE__ */ new Map();
+  for (const func of functions) {
+    paths.set(func.id, generatedTestPath(func, functions));
+  }
+  return paths;
+}
+function importSpecifierFor(func, testPath) {
+  const moduleJs = `${func.file.replace(/\.(m|c)?tsx?$/, "")}.js`;
+  const rel = toPosix2(relative2(dirname2(testPath), moduleJs));
+  return rel.startsWith(".") ? rel : `./${rel}`;
+}
+function stripFences(text) {
+  const trimmed = text.trim();
+  const fenced = /^```[a-zA-Z]*\r?\n([\s\S]*?)\r?\n?```$/;
+  const match = fenced.exec(trimmed);
+  return match === null ? trimmed : (match[1] ?? trimmed).trim();
+}
+function sliceLines(source, startLine, endLine) {
+  return source.split(/\r?\n/).slice(startLine - 1, endLine).join("\n");
+}
+function truncate(source, maxLines) {
+  const lines = source.split(/\r?\n/);
+  const head = lines.slice(0, maxLines).join("\n");
+  return lines.length > maxLines ? `${head}
+... (truncated)` : head;
+}
+function buildPrompt(func, moduleSource, importSpecifier, testPath, sampleTest) {
+  const span = sliceLines(moduleSource, func.startLine, func.endLine);
+  const sample = sampleTest === null ? "" : `
+Style sample, an existing test from this repository (follow its conventions):
+
+\`\`\`ts
+${truncate(sampleTest, SAMPLE_MAX_LINES)}
+\`\`\`
+`;
+  return [
+    {
+      role: "system",
+      content: "You write Vitest tests for TypeScript functions. Reply with the raw TypeScript test file content only: no prose, no markdown fences."
+    },
+    {
+      role: "user",
+      content: `Module \`${func.file}\`:
+
+\`\`\`ts
+${moduleSource}
+\`\`\`
+
+Function under test: \`${func.name}\` (${func.kind}, exported, lines ${func.startLine}-${func.endLine}):
+
+\`\`\`ts
+${span}
+\`\`\`
+${sample}
+Write one Vitest test file for that function.
+
+Hard rules:
+- The file will be saved as \`${testPath}\`. Import the function from "${importSpecifier}". Never invent other imports from the module.
+- Test only the public behaviour of the function. Never mock the function under test, its module, timers or the network.
+- Import \`describe\`, \`it\` and \`expect\` from "vitest".
+- Cover the normal cases and the error cases. The test must compile with strict TypeScript and must not depend on files outside the module.
+- Output the complete TypeScript file content only.`
+    }
+  ];
+}
+function buildRepairPrompt(func, previousOutput, errors) {
+  return [
+    {
+      role: "user",
+      content: `Your previous test file for \`${func.name}\` did not type-check.
+
+Compiler output:
+
+\`\`\`
+${errors.join("\n")}
+\`\`\`
+
+Previous output:
+
+\`\`\`ts
+${previousOutput}
+\`\`\`
+
+Rewrite the complete test file so it type-checks. Reply with the raw TypeScript file content only.`
+    }
+  ];
+}
+function formatDiagnostic(diagnostic) {
+  const text = ts3.flattenDiagnosticMessageText(diagnostic.messageText, "\n");
+  if (diagnostic.file !== void 0 && diagnostic.start !== void 0) {
+    const position = diagnostic.file.getLineAndCharacterOfPosition(
+      diagnostic.start
+    );
+    return `${diagnostic.file.fileName}(${position.line + 1},${position.character + 1}): error TS${diagnostic.code}: ${text}`;
+  }
+  return `error TS${diagnostic.code}: ${text}`;
+}
+function typeCheck(root, file) {
+  const options = {
+    noEmit: true,
+    strict: true,
+    exactOptionalPropertyTypes: true,
+    noUncheckedIndexedAccess: true,
+    noImplicitOverride: true,
+    target: ts3.ScriptTarget.ES2023,
+    lib: ["lib.es2023.d.ts"],
+    module: ts3.ModuleKind.NodeNext,
+    moduleResolution: ts3.ModuleResolutionKind.NodeNext,
+    skipLibCheck: true,
+    forceConsistentCasingInFileNames: true
+  };
+  const program = ts3.createProgram({
+    rootNames: [join3(root, file)],
+    options
+  });
+  return ts3.getPreEmitDiagnostics(program).map(formatDiagnostic);
+}
+function readSampleTest(root, override) {
+  if (override !== null && override !== void 0) {
+    return readFileSync3(join3(root, override), "utf8");
+  }
+  const [first] = findTestFiles(root);
+  if (first === void 0) {
+    return null;
+  }
+  try {
+    return readFileSync3(join3(root, first), "utf8");
+  } catch {
+    return null;
+  }
+}
+async function generateTests(root, functions, options = {}) {
+  const chat = options.chat ?? chatComplete;
+  const sampleTest = options.sampleTest === void 0 ? readSampleTest(root, null) : options.sampleTest;
+  const generated = [];
+  const failures = [];
+  const testPaths = resolveTestPaths(functions);
+  const runStarted = Date.now();
+  const models = [];
+  const usageByModel = {};
+  let usage = {
+    promptTokens: 0,
+    completionTokens: 0,
+    totalTokens: 0
+  };
+  for (const func of functions) {
+    const testPath = testPaths.get(func.id) ?? generatedTestPath(func);
+    const importSpecifier = importSpecifierFor(func, testPath);
+    let moduleSource;
+    try {
+      moduleSource = readFileSync3(join3(root, func.file), "utf8");
+    } catch (error) {
+      failures.push({
+        func,
+        error: `cannot read ${func.file}: ${error.message}`
+      });
+      continue;
+    }
+    let messages = buildPrompt(
+      func,
+      moduleSource,
+      importSpecifier,
+      testPath,
+      sampleTest
+    );
+    let lastErrors = [];
+    let done = false;
+    for (let attempt = 1; attempt <= MAX_ATTEMPTS && !done; attempt += 1) {
+      let answer;
+      try {
+        answer = await chat({
+          messages,
+          maxTokens: options.maxTokens ?? 1024,
+          temperature: 0,
+          ...options.model === void 0 ? {} : { model: options.model }
+        });
+      } catch (error) {
+        failures.push({ func, error: error.message });
+        break;
+      }
+      usage = {
+        promptTokens: usage.promptTokens + answer.usage.promptTokens,
+        completionTokens: usage.completionTokens + answer.usage.completionTokens,
+        totalTokens: usage.totalTokens + answer.usage.totalTokens
+      };
+      if (!models.includes(answer.model)) {
+        models.push(answer.model);
+      }
+      const previous = usageByModel[answer.model] ?? {
+        promptTokens: 0,
+        completionTokens: 0,
+        totalTokens: 0
+      };
+      usageByModel[answer.model] = {
+        promptTokens: previous.promptTokens + answer.usage.promptTokens,
+        completionTokens: previous.completionTokens + answer.usage.completionTokens,
+        totalTokens: previous.totalTokens + answer.usage.totalTokens
+      };
+      const source = stripFences(answer.text);
+      const absolute = join3(root, testPath);
+      mkdirSync(dirname2(absolute), { recursive: true });
+      writeFileSync(absolute, source.endsWith("\n") ? source : `${source}
+`);
+      lastErrors = typeCheck(root, testPath);
+      if (lastErrors.length === 0) {
+        generated.push({ func, path: testPath, attempts: attempt });
+        done = true;
+        continue;
+      }
+      if (attempt < MAX_ATTEMPTS) {
+        messages = [
+          ...messages,
+          ...buildRepairPrompt(func, source, lastErrors)
+        ];
+      }
+    }
+    if (!done) {
+      rmSync(join3(root, testPath), { force: true });
+      failures.push({
+        func,
+        error: lastErrors.join("\n") || "no output produced"
+      });
+    }
+  }
+  return {
+    generated,
+    failures,
+    models,
+    usage,
+    usageByModel,
+    durationMs: Date.now() - runStarted
+  };
+}
+
+// src/git.ts
+import { spawnSync } from "child_process";
+import { mkdtempSync, rmSync as rmSync2 } from "fs";
+import { tmpdir } from "os";
+import { join as join4 } from "path";
+var GitError = class extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "GitError";
+  }
+};
+function runGit(root, args) {
+  const result = spawnSync("git", ["-C", root, ...args], {
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024
+  });
+  if (result.status !== 0) {
+    const message = `${result.stderr ?? ""}`.trim();
+    throw new GitError(
+      message.length > 0 ? message : `git ${args.join(" ")} failed`
+    );
+  }
+  return result.stdout ?? "";
+}
+function gitDiff(root, base, head) {
+  return runGit(root, [
+    "diff",
+    "--no-color",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+    `${base}...${head}`
+  ]);
+}
+function materializeRef(root, ref) {
+  const archive = spawnSync("git", ["-C", root, "archive", ref], {
+    maxBuffer: 512 * 1024 * 1024
+  });
+  if (archive.status !== 0) {
+    const message = `${archive.stderr?.toString() ?? ""}`.trim();
+    throw new GitError(
+      message.length > 0 ? message : `git archive ${ref} failed`
+    );
+  }
+  const destination = mkdtempSync(join4(tmpdir(), "testgap-ref-"));
+  const extract = spawnSync("tar", ["-x", "-C", destination], {
+    input: archive.stdout
+  });
+  if (extract.status !== 0) {
+    rmSync2(destination, { recursive: true, force: true });
+    throw new GitError(`could not extract ${ref} into a temporary tree`);
+  }
+  return destination;
+}
+function removeMaterialized(destination) {
+  rmSync2(destination, { recursive: true, force: true });
+}
+
+// src/report.ts
+import { readFileSync as readFileSync4 } from "fs";
+import { join as join5 } from "path";
+import { fileURLToPath } from "url";
+
+// src/pricing.ts
+var PRICE_LABEL = "Approximate public list price, USD per 1M tokens; verify against the provider's pricing page.";
+var PRICE_TABLE = {
+  "accounts/fireworks/models/llama-v3p1-8b-instruct": {
+    inputUsd: 0.2,
+    outputUsd: 0.2
+  }
+};
+function estimateCost(model, usage) {
+  const price = PRICE_TABLE[model];
+  if (price === void 0) {
+    return { usd: null, price: null, label: PRICE_LABEL };
+  }
+  const usd = usage.promptTokens / 1e6 * price.inputUsd + usage.completionTokens / 1e6 * price.outputUsd;
+  return { usd, price, label: PRICE_LABEL };
+}
+
+// src/report.ts
+var REPORT_MARKER = "testgap";
+var TOOL_ROOT = fileURLToPath(new URL("..", import.meta.url));
+function packageVersion() {
+  try {
+    const parsed = JSON.parse(
+      readFileSync4(join5(TOOL_ROOT, "package.json"), "utf8")
+    );
+    return parsed.version ?? "0.0.0";
+  } catch {
+    return "0.0.0";
+  }
+}
+function totalCost(usageByModel) {
+  const entries = Object.entries(usageByModel);
+  if (entries.length === 0) {
+    return null;
+  }
+  let total = 0;
+  for (const [model, usage] of entries) {
+    const estimate = estimateCost(model, usage);
+    if (estimate.usd === null) {
+      return null;
+    }
+    total += estimate.usd;
+  }
+  return total;
+}
+function buildReportData(facts) {
+  return {
+    summary: {
+      generated: facts.generated,
+      passOnHead: facts.passOnHead,
+      verified: facts.verifiedTests.length,
+      dropped: facts.dropped,
+      failedBaseline: facts.failedBaseline,
+      mocked: facts.mocked
+    },
+    verifiedTests: facts.verifiedTests,
+    droppedTests: facts.droppedTests,
+    models: facts.models,
+    usage: facts.usage,
+    costUsd: totalCost(facts.usageByModel),
+    costLabel: PRICE_LABEL,
+    durationMs: facts.durationMs,
+    version: packageVersion()
+  };
+}
+function summaryLine(summary) {
+  const parts = [
+    `${summary.generated} generated`,
+    `${summary.passOnHead} pass on head`,
+    `${summary.verified} verified`,
+    `${summary.dropped} dropped`
+  ];
+  if (summary.failedBaseline > 0) {
+    parts.push(`${summary.failedBaseline} failed baseline`);
+  }
+  const line = parts.join(", ");
+  return summary.mocked ? `${line} (mocked)` : line;
+}
+function codeFence(code) {
+  return code.includes("```") ? "````" : "```";
+}
+function costLine(data) {
+  const amount = data.costUsd === null ? "not estimated" : `$${data.costUsd.toFixed(6)}`;
+  return `- estimated cost: ${amount} (${data.costLabel})`;
+}
+function renderMarkdown(data) {
+  const lines = [];
+  lines.push(`<!-- ${REPORT_MARKER} -->`);
+  lines.push("");
+  lines.push("### TestGap");
+  lines.push("");
+  lines.push(summaryLine(data.summary));
+  lines.push("");
+  for (const test of data.verifiedTests) {
+    lines.push("<details>");
+    lines.push(
+      `<summary><code>${test.functionId}</code> \u2014 kept <code>${test.testFile}</code></summary>`
+    );
+    lines.push("");
+    lines.push(
+      `Caught ${test.caught.length} of ${test.mutantsTotal} mutants:`
+    );
+    lines.push("");
+    for (const mutant of test.caught) {
+      lines.push(
+        `- \`${mutant.id}\` (${mutant.description}) at ${test.file}:${mutant.line}`
+      );
+    }
+    lines.push("");
+    const fence = codeFence(test.code);
+    lines.push(`${fence}ts`);
+    lines.push(test.code.replace(/\n$/, ""));
+    lines.push(fence);
+    lines.push("");
+    lines.push("</details>");
+    lines.push("");
+  }
+  if (data.verifiedTests.length === 0) {
+    lines.push("No verified tests.");
+    lines.push("");
+  }
+  lines.push("## Dropped tests");
+  lines.push("");
+  if (data.droppedTests.length === 0) {
+    lines.push("Nothing was dropped.");
+    lines.push("");
+  }
+  for (const dropped of data.droppedTests) {
+    const where = dropped.testFile.length > 0 ? `\`${dropped.testFile}\`` : "no file";
+    lines.push(`- ${where} (\`${dropped.functionId}\`): ${dropped.reason}`);
+  }
+  lines.push("");
+  lines.push("## Run details");
+  lines.push("");
+  const models = data.models.length > 0 ? data.models.map((model) => `\`${model}\``).join(", ") : "none";
+  lines.push(`- model: ${models}`);
+  lines.push(`- tokens: ${data.usage.totalTokens}`);
+  lines.push(costLine(data));
+  lines.push(`- duration: ${data.durationMs} ms`);
+  lines.push(`- version: ${data.version}`);
+  lines.push("");
+  return lines.join("\n");
+}
+function renderJson(data) {
+  return `${JSON.stringify(
+    {
+      marker: REPORT_MARKER,
+      summary: data.summary,
+      verifiedTests: data.verifiedTests,
+      droppedTests: data.droppedTests,
+      models: data.models,
+      usage: data.usage,
+      costUsd: data.costUsd,
+      costLabel: data.costLabel,
+      durationMs: data.durationMs,
+      version: data.version
+    },
+    null,
+    2
+  )}
+`;
+}
+function renderReport(data, format) {
+  return format === "json" ? renderJson(data) : renderMarkdown(data);
+}
+
+// src/deps.ts
+import { existsSync as existsSync2 } from "fs";
+import { createRequire } from "module";
+import { basename, dirname as dirname3, join as join6 } from "path";
+var require2 = createRequire(import.meta.url);
+function packageRoot(name) {
+  const resolved = require2.resolve(name);
+  let directory = dirname3(resolved);
+  while (directory !== dirname3(directory)) {
+    if (existsSync2(join6(directory, "package.json"))) {
+      return directory;
+    }
+    directory = dirname3(directory);
+  }
+  throw new Error(`cannot locate the ${name} package`);
+}
+function vitestBin() {
+  return join6(packageRoot("vitest"), "vitest.mjs");
+}
+function modulesDirectory() {
+  const parent = dirname3(packageRoot("vitest"));
+  if (basename(parent) === "node_modules") {
+    return parent;
+  }
+  const local = join6(parent, "node_modules");
+  return existsSync2(local) ? local : parent;
+}
+
+// src/runner.ts
+import { spawnSync as spawnSync3 } from "child_process";
+import {
+  cpSync,
+  existsSync as existsSync4,
+  mkdtempSync as mkdtempSync3,
+  readFileSync as readFileSync5,
+  rmSync as rmSync4,
+  symlinkSync,
+  writeFileSync as writeFileSync3
+} from "fs";
+import { tmpdir as tmpdir3 } from "os";
+import { basename as basename2, join as join8, relative as relative3, sep as sep3 } from "path";
+
+// src/mutate.ts
+import * as ts4 from "typescript";
+var MAX_MUTANTS_PER_FUNCTION = 6;
+var BINARY_FLIPS = {
+  "<": ">",
+  ">": "<",
+  "<=": ">=",
+  ">=": "<=",
+  "===": "!==",
+  "!==": "===",
+  "==": "!=",
+  "!=": "==",
+  "+": "-",
+  "-": "+"
+};
+function spanMatches(sourceFile, node, func) {
+  const start = node.getStart(sourceFile);
+  const end = Math.max(start, node.getEnd() - 1);
+  const startLine = sourceFile.getLineAndCharacterOfPosition(start).line + 1;
+  const endLine = sourceFile.getLineAndCharacterOfPosition(end).line + 1;
+  return startLine === func.startLine && endLine === func.endLine;
+}
+function findTarget(sourceFile, func) {
+  for (const statement of sourceFile.statements) {
+    if (ts4.isFunctionDeclaration(statement) && statement.name?.text === func.name && spanMatches(sourceFile, statement, func)) {
+      return statement;
+    }
+    if (ts4.isVariableStatement(statement)) {
+      for (const declaration of statement.declarationList.declarations) {
+        if (ts4.isIdentifier(declaration.name) && declaration.name.text === func.name && spanMatches(sourceFile, declaration, func)) {
+          return declaration;
+        }
+      }
+    }
+    if (ts4.isClassDeclaration(statement) && (statement.name?.text ?? "default") === func.className) {
+      for (const member of statement.members) {
+        if (ts4.isMethodDeclaration(member) && (ts4.isIdentifier(member.name) || ts4.isStringLiteral(member.name)) && member.name.text === func.name && spanMatches(sourceFile, member, func)) {
+          return member;
+        }
+      }
+    }
+  }
+  return null;
+}
+function collectSites(sourceFile, target) {
+  const sites = [];
+  const visit = (node) => {
+    if (ts4.isBinaryExpression(node)) {
+      const operator = node.operatorToken.getText(sourceFile);
+      const flipped = BINARY_FLIPS[operator];
+      if (flipped !== void 0) {
+        sites.push({
+          position: node.operatorToken.getStart(sourceFile),
+          end: node.operatorToken.getEnd(),
+          replacement: flipped,
+          description: `flip ${operator} to ${flipped}`
+        });
+      }
+    }
+    if (node.kind === ts4.SyntaxKind.TrueKeyword || node.kind === ts4.SyntaxKind.FalseKeyword) {
+      const original = node.getText(sourceFile);
+      const flipped = node.kind === ts4.SyntaxKind.TrueKeyword ? "false" : "true";
+      sites.push({
+        position: node.getStart(sourceFile),
+        end: node.getEnd(),
+        replacement: flipped,
+        description: `flip ${original} to ${flipped}`
+      });
+    }
+    if (ts4.isNumericLiteral(node)) {
+      const value = Number(node.text);
+      if (Number.isFinite(value)) {
+        sites.push({
+          position: node.getStart(sourceFile),
+          end: node.getEnd(),
+          replacement: String(value + 1),
+          description: `change ${node.text} to ${value + 1}`
+        });
+      }
+    }
+    if (ts4.isReturnStatement(node) && node.expression !== void 0 && node.expression.kind !== ts4.SyntaxKind.UndefinedKeyword) {
+      sites.push({
+        position: node.expression.getStart(sourceFile),
+        end: node.expression.getEnd(),
+        replacement: "undefined",
+        description: "return undefined instead of the expression"
+      });
+    }
+    ts4.forEachChild(node, visit);
+  };
+  visit(target);
+  return sites.sort((a, b) => a.position - b.position);
+}
+function mutateFunction(source, func) {
+  const sourceFile = ts4.createSourceFile(
+    func.file,
+    source,
+    ts4.ScriptTarget.Latest,
+    true,
+    ts4.ScriptKind.TS
+  );
+  const target = findTarget(sourceFile, func);
+  if (target === null) {
+    return [];
+  }
+  return collectSites(sourceFile, target).slice(0, MAX_MUTANTS_PER_FUNCTION).map((site, index) => ({
+    id: `${func.id}#m${index + 1}`,
+    functionId: func.id,
+    description: site.description,
+    line: sourceFile.getLineAndCharacterOfPosition(site.position).line + 1,
+    mutatedSource: source.slice(0, site.position) + site.replacement + source.slice(site.end)
+  }));
+}
+
+// src/sandbox.ts
+import { spawnSync as spawnSync2 } from "child_process";
+import {
+  existsSync as existsSync3,
+  mkdtempSync as mkdtempSync2,
+  rmSync as rmSync3,
+  writeFileSync as writeFileSync2
+} from "fs";
+import { tmpdir as tmpdir2 } from "os";
+import { dirname as dirname4, join as join7 } from "path";
+var HOSTS_CONTENT = "127.0.0.1 localhost\n::1 localhost\n";
+function ensureHostsFile() {
+  const path = join7(tmpdir2(), "testgap-sandbox-hosts");
+  if (!existsSync3(path)) {
+    writeFileSync2(path, HOSTS_CONTENT, { mode: 420 });
+  }
+  return path;
+}
+var RUNTIME_PATHS = [
+  "/usr",
+  "/bin",
+  "/sbin",
+  "/lib",
+  "/lib64",
+  "/lib32",
+  "/etc/ssl",
+  "/etc/alternatives",
+  "/etc/passwd",
+  "/etc/group",
+  "/etc/nsswitch.conf"
+];
+function bwrapInvocation(workspace, command, args, readOnly, hostsFile = ensureHostsFile()) {
+  const invocation = [
+    "--unshare-all",
+    "--die-with-parent",
+    "--new-session",
+    "--clearenv"
+  ];
+  const seen = /* @__PURE__ */ new Set();
+  for (const path of readOnly) {
+    if (!existsSync3(path) || seen.has(path)) {
+      continue;
+    }
+    seen.add(path);
+    invocation.push("--ro-bind", path, path);
+  }
+  invocation.push("--dir", "/etc");
+  invocation.push("--ro-bind", hostsFile, "/etc/hosts");
+  invocation.push("--dev", "/dev", "--proc", "/proc");
+  invocation.push("--bind", workspace, workspace, "--chdir", workspace);
+  invocation.push("--setenv", "PATH", "/usr/local/bin:/usr/bin:/bin");
+  invocation.push("--setenv", "HOME", workspace);
+  invocation.push("--setenv", "TMPDIR", workspace);
+  invocation.push("--setenv", "LANG", "C.UTF-8");
+  invocation.push("--setenv", "TZ", "UTC");
+  invocation.push(command, ...args);
+  return invocation;
+}
+function probe(readOnly) {
+  const directory = mkdtempSync2(join7(tmpdir2(), "testgap-probe-"));
+  try {
+    const result = spawnSync2(
+      "bwrap",
+      bwrapInvocation(directory, "/usr/bin/true", [], readOnly),
+      { timeout: 1e4, stdio: "ignore" }
+    );
+    return result.status === 0;
+  } finally {
+    rmSync3(directory, { recursive: true, force: true });
+  }
+}
+function detectSandbox(readOnly = []) {
+  const paths = [
+    ...RUNTIME_PATHS,
+    dirname4(process.execPath),
+    ...readOnly
+  ];
+  if (!probe(paths)) {
+    return null;
+  }
+  return {
+    description: "bubblewrap: all namespaces unshared, read-only runtime, workspace-only writes",
+    build(workspace, command, args) {
+      return {
+        command: "bwrap",
+        args: bwrapInvocation(workspace, command, args, paths)
+      };
+    }
+  };
+}
+function sandboxEnv(workspace) {
+  return {
+    PATH: "/usr/local/bin:/usr/bin:/bin",
+    HOME: workspace,
+    TMPDIR: workspace,
+    LANG: "C.UTF-8",
+    TZ: "UTC",
+    CI: "1"
+  };
+}
+
+// src/runner.ts
+var DEFAULT_TIMEOUT_MS = 12e4;
+var EXCLUDED_DIRECTORIES = /* @__PURE__ */ new Set([
+  "node_modules",
+  ".git",
+  "dist",
+  "coverage"
+]);
+var RUNNER_CONFIG = `import { defineConfig } from "vitest/config";
+
+export default defineConfig({
+  test: {
+    include: [".testgap/**/*.testgap.test.ts"],
+    environment: "node",
+  },
+});
+`;
+var IsolationError = class extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "IsolationError";
+  }
+};
+function toPosix3(path) {
+  return path.split(sep3).join("/");
+}
+function statusOf(value) {
+  if (value === "passed") {
+    return "passed";
+  }
+  if (value === "skipped" || value === "pending" || value === "todo") {
+    return "skipped";
+  }
+  return "failed";
+}
+function relativeFile(root, name) {
+  return name === void 0 ? "" : toPosix3(relative3(root, name));
+}
+function parseReport(raw, root) {
+  const report = JSON.parse(raw);
+  const results = [];
+  const collectionErrors = [];
+  for (const suite of report.testResults ?? []) {
+    const file = relativeFile(root, suite.name);
+    const assertions = suite.assertionResults ?? [];
+    const message = (suite.message ?? "").trim();
+    if (assertions.length === 0) {
+      if (suite.status === "failed" || message.length > 0) {
+        collectionErrors.push({
+          file,
+          message: message.length > 0 ? message : "test file produced no results"
+        });
+      }
+      continue;
+    }
+    for (const assertion of assertions) {
+      results.push({
+        file,
+        name: assertion.fullName ?? assertion.title ?? "",
+        status: statusOf(assertion.status),
+        durationMs: assertion.duration ?? 0,
+        failureMessages: assertion.failureMessages ?? []
+      });
+    }
+  }
+  return { results, collectionErrors };
+}
+function createWorkspace(root) {
+  const modules = modulesDirectory();
+  if (!existsSync4(modules)) {
+    throw new Error("vitest is not installed for this package");
+  }
+  const workspace = mkdtempSync3(join8(tmpdir3(), "testgap-run-"));
+  cpSync(root, workspace, {
+    recursive: true,
+    filter: (source) => !EXCLUDED_DIRECTORIES.has(basename2(source))
+  });
+  symlinkSync(modules, join8(workspace, "node_modules"), "dir");
+  writeFileSync3(join8(workspace, "vitest.runner.config.ts"), RUNNER_CONFIG);
+  return workspace;
+}
+function removeWorkspace(workspace) {
+  rmSync4(workspace, { recursive: true, force: true });
+}
+function runInWorkspace(workspace, files, options = {}) {
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const bin = vitestBin();
+  if (!existsSync4(bin)) {
+    throw new Error("vitest is not installed for this package");
+  }
+  const sandbox = options.sandbox ?? null;
+  if (sandbox === null && options.allowUnsandboxed !== true) {
+    throw new IsolationError(
+      "no isolation mechanism is available; refusing to run untrusted tests"
+    );
+  }
+  const reportFile = "vitest-report.json";
+  const vitestArgs = [
+    bin,
+    "run",
+    "--root",
+    workspace,
+    "--config",
+    "vitest.runner.config.ts",
+    "--reporter=json",
+    "--outputFile",
+    reportFile,
+    ...files
+  ];
+  const invocation = sandbox === null ? { command: process.execPath, args: vitestArgs } : sandbox.build(workspace, process.execPath, vitestArgs);
+  const result = spawnSync3(invocation.command, invocation.args, {
+    cwd: workspace,
+    env: sandboxEnv(workspace),
+    encoding: "utf8",
+    timeout: timeoutMs,
+    maxBuffer: 16 * 1024 * 1024
+  });
+  const timedOut = result.error?.code === "ETIMEDOUT";
+  const reportPath = join8(workspace, reportFile);
+  const output = `${result.stdout ?? ""}${result.stderr ?? ""}`.trim();
+  let results = [];
+  let collectionErrors = [];
+  if (existsSync4(reportPath)) {
+    try {
+      const parsed = parseReport(readFileSync5(reportPath, "utf8"), workspace);
+      results = parsed.results;
+      collectionErrors = parsed.collectionErrors;
+    } catch {
+      collectionErrors = [
+        {
+          file: "",
+          message: `could not parse the Vitest report: ${output.slice(-2e3)}`
+        }
+      ];
+    }
+  } else if (!timedOut && result.status !== 0) {
+    collectionErrors = [
+      {
+        file: "",
+        message: `vitest exited with status ${result.status ?? "unknown"} without a report: ${output.slice(-2e3)}`
+      }
+    ];
+  }
+  const passed = results.filter((entry2) => entry2.status === "passed").length;
+  const failed = results.filter((entry2) => entry2.status === "failed").length;
+  const skipped = results.filter((entry2) => entry2.status === "skipped").length;
+  const ok = !timedOut && result.status === 0 && failed === 0 && collectionErrors.length === 0;
+  return {
+    results,
+    passed,
+    failed,
+    skipped,
+    collectionErrors,
+    exitCode: result.status,
+    timedOut,
+    output,
+    ok
+  };
+}
+function verifyInWorkspace(workspace, entries, options = {}) {
+  const outcomes = [];
+  for (const entry2 of entries) {
+    const modulePath = join8(workspace, entry2.func.file);
+    const original = readFileSync5(modulePath, "utf8");
+    const baseline = runInWorkspace(workspace, [entry2.testFile], options);
+    const baselinePassed = baseline.ok && baseline.passed > 0 && baseline.failed === 0;
+    if (!baselinePassed) {
+      outcomes.push({
+        functionId: entry2.func.id,
+        testFile: entry2.testFile,
+        baselinePassed: false,
+        mutants: [],
+        killed: [],
+        survived: [],
+        verified: false,
+        errors: baseline.collectionErrors.map((failure) => failure.message)
+      });
+      continue;
+    }
+    const mutants = mutateFunction(original, entry2.func);
+    const killed = [];
+    const survived = [];
+    const errors = [];
+    for (const mutant of mutants) {
+      writeFileSync3(modulePath, mutant.mutatedSource);
+      try {
+        const report = runInWorkspace(workspace, [entry2.testFile], options);
+        if (report.failed > 0) {
+          killed.push(mutant.id);
+        } else if (!report.ok) {
+          const message = report.collectionErrors[0]?.message ?? (report.timedOut ? "run timed out" : "mutant run failed");
+          errors.push(`${mutant.id}: ${message}`);
+        } else {
+          survived.push(mutant.id);
+        }
+      } finally {
+        writeFileSync3(modulePath, original);
+      }
+    }
+    outcomes.push({
+      functionId: entry2.func.id,
+      testFile: entry2.testFile,
+      baselinePassed: true,
+      mutants,
+      killed,
+      survived,
+      verified: killed.length > 0,
+      errors
+    });
+  }
+  return outcomes;
+}
+
+// src/cli.ts
+var USAGE = "usage: testgap <functions|analyze|generate|run|ping> [options]";
+var HELP = `${USAGE}
+
+Commands:
+  run         diff base...head, generate tests for changed-but-untested
+              functions, run them on head and keep only bug-catching tests
+  generate    write a Vitest file per changed-but-untested function
+  analyze     print how many changed functions are untested
+  functions   print the changed functions as JSON
+  ping        send one tiny completion and print model, tokens, duration
+
+Options:
+  --base <ref>          base of the diff (default origin/main; run only)
+  --head <ref>          head of the diff (default HEAD; run only)
+  --max-functions <n>   analyse at most n untested functions
+  --diff <file>         use a saved unified diff instead of git
+  --root <dir>          repository directory (default .)
+  --mock <file>         answer model requests from a canned JSON file
+  --format <md|json>    render a report instead of the line output (run)
+  --out <path>          write the report to a file (requires --format)
+  --model <id>          model id override
+  --base-url <url>      API base URL override
+  --no-mutate           skip the mutation stage (run)
+  --help                show this help
+
+Model requests go to the OpenAI-compatible Fireworks chat completions API.
+The key is read only from FIREWORKS_API_KEY.`;
+function parseArgs(argv) {
+  const [command, ...rest] = argv;
+  if (command === void 0) {
+    throw new Error(USAGE);
+  }
+  let diff = null;
+  let root = ".";
+  let base = null;
+  let head = null;
+  let maxFunctions = null;
+  let mock = null;
+  let baseUrl = null;
+  let model = null;
+  let noMutate = false;
+  let format = null;
+  let out = null;
+  const valueOf = (index, flag) => {
+    const value = rest[index + 1];
+    if (value === void 0) {
+      throw new Error(`missing value for ${flag}`);
+    }
+    return value;
+  };
+  for (let index = 0; index < rest.length; index += 1) {
+    const arg = rest[index];
+    if (arg === "--diff") {
+      diff = valueOf(index, "--diff");
+      index += 1;
+    } else if (arg === "--root") {
+      root = valueOf(index, "--root");
+      index += 1;
+    } else if (arg === "--base") {
+      base = valueOf(index, "--base");
+      index += 1;
+    } else if (arg === "--head") {
+      head = valueOf(index, "--head");
+      index += 1;
+    } else if (arg === "--max-functions") {
+      const value = Number(valueOf(index, "--max-functions"));
+      if (!Number.isInteger(value) || value < 0) {
+        throw new Error("--max-functions must be a non-negative integer");
+      }
+      maxFunctions = value;
+      index += 1;
+    } else if (arg === "--mock") {
+      mock = valueOf(index, "--mock");
+      index += 1;
+    } else if (arg === "--base-url") {
+      baseUrl = valueOf(index, "--base-url");
+      index += 1;
+    } else if (arg === "--model") {
+      model = valueOf(index, "--model");
+      index += 1;
+    } else if (arg === "--no-mutate") {
+      noMutate = true;
+    } else if (arg === "--format") {
+      const value = valueOf(index, "--format");
+      if (value !== "md" && value !== "json") {
+        throw new Error(`unknown format: ${value}`);
+      }
+      format = value;
+      index += 1;
+    } else if (arg === "--out") {
+      out = valueOf(index, "--out");
+      index += 1;
+    } else {
+      throw new Error(`unknown argument: ${arg ?? ""}`);
+    }
+  }
+  return {
+    command,
+    options: {
+      diff,
+      root,
+      base,
+      head,
+      maxFunctions,
+      mock,
+      baseUrl,
+      model,
+      noMutate,
+      format,
+      out
+    }
+  };
+}
+function loadMockResponses(path) {
+  const parsed = JSON.parse(readFileSync6(resolve(path), "utf8"));
+  let responses;
+  if (Array.isArray(parsed)) {
+    responses = parsed;
+  } else if (parsed !== null && typeof parsed === "object") {
+    const nested = parsed.responses;
+    responses = Array.isArray(nested) ? nested : [parsed];
+  } else {
+    responses = [parsed];
+  }
+  if (responses.length === 0) {
+    throw new Error(`mock fixture ${path} contains no responses`);
+  }
+  return responses;
+}
+function makeMockFetch(responses) {
+  let index = 0;
+  const impl = async () => {
+    const body = responses[Math.min(index, responses.length - 1)];
+    index += 1;
+    return new Response(JSON.stringify(body), {
+      status: 200,
+      headers: { "content-type": "application/json" }
+    });
+  };
+  return impl;
+}
+function makeChat(options) {
+  if (options.mock === null) {
+    return { chat: void 0, mocked: false };
+  }
+  const fetchImpl = makeMockFetch(loadMockResponses(options.mock));
+  return {
+    chat: async (opts) => chatComplete({ ...opts, fetchImpl, apiKey: "mocked-no-network" }),
+    mocked: true
+  };
+}
+async function runPing(options) {
+  if (!hasApiKey()) {
+    process.stderr.write("FIREWORKS_API_KEY not set\n");
+    return 2;
+  }
+  let fetchImpl;
+  let mocked = false;
+  if (options.mock !== null) {
+    mocked = true;
+    fetchImpl = makeMockFetch(loadMockResponses(options.mock));
+  }
+  try {
+    const result = await chatComplete({
+      messages: [{ role: "user", content: "Reply with the single word: pong." }],
+      maxTokens: 16,
+      ...fetchImpl === void 0 ? {} : { fetchImpl },
+      ...options.baseUrl === null ? {} : { baseUrl: options.baseUrl },
+      ...options.model === null ? {} : { model: options.model }
+    });
+    const suffix = mocked ? " (mocked)" : "";
+    process.stdout.write(
+      `model=${result.model} tokens=${result.usage.totalTokens} ms=${result.ms}${suffix}
+`
+    );
+    return 0;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    process.stderr.write(`${message}
+`);
+    return error instanceof LlmError ? 1 : 2;
+  }
+}
+async function main(argv) {
+  if (argv.includes("--help") || argv[0] === "help") {
+    process.stdout.write(`${HELP}
+`);
+    return 0;
+  }
+  let parsed;
+  try {
+    parsed = parseArgs(argv);
+  } catch (error) {
+    process.stderr.write(`${error.message}
+`);
+    return 2;
+  }
+  const { command, options } = parsed;
+  if (options.out !== null && options.format === null) {
+    process.stderr.write("--out requires --format md|json\n");
+    return 2;
+  }
+  if (command === "ping") {
+    return runPing(options);
+  }
+  if (command !== "functions" && command !== "analyze" && command !== "generate" && command !== "run") {
+    process.stderr.write(`unknown command: ${command}
+`);
+    return 2;
+  }
+  const root = resolve(options.root);
+  let diffText;
+  let analysisRoot = root;
+  let materialized = null;
+  try {
+    if (options.diff !== null) {
+      diffText = readFileSync6(resolve(options.diff), "utf8");
+    } else if (command === "run") {
+      const base = options.base ?? "origin/main";
+      const head = options.head ?? "HEAD";
+      try {
+        diffText = gitDiff(root, base, head);
+        materialized = materializeRef(root, head);
+        analysisRoot = materialized;
+      } catch (error) {
+        process.stderr.write(`${error.message}
+`);
+        return 2;
+      }
+    } else {
+      process.stderr.write("missing --diff <file>\n");
+      return 2;
+    }
+    return await runCommand(
+      command,
+      options,
+      analysisRoot,
+      diffText
+    );
+  } finally {
+    if (materialized !== null) {
+      removeMaterialized(materialized);
+    }
+  }
+}
+async function runCommand(command, options, root, diffText) {
+  const functions = changedFunctions(root, parseUnifiedDiff(diffText));
+  if (command === "functions") {
+    process.stdout.write(`${JSON.stringify(functions, null, 2)}
+`);
+    return 0;
+  }
+  const usage = analyzeUsage(root, functions);
+  const allTargets = usage.filter((entry2) => !entry2.tested).map((entry2) => entry2.function);
+  const targets = options.maxFunctions === null ? allTargets : allTargets.slice(0, options.maxFunctions);
+  const { chat, mocked } = makeChat(options);
+  const generateOptions = {
+    ...chat === void 0 ? {} : { chat },
+    ...options.model === null ? {} : { model: options.model }
+  };
+  if (command === "generate") {
+    const report = await generateTests(root, targets, generateOptions);
+    for (const entry2 of report.generated) {
+      process.stdout.write(
+        `wrote ${entry2.path} (${entry2.func.name}, attempt ${entry2.attempts})
+`
+      );
+    }
+    for (const failure of report.failures) {
+      process.stderr.write(`failed ${failure.func.id}: ${failure.error}
+`);
+    }
+    const suffix = mocked ? " (mocked)" : "";
+    process.stdout.write(
+      `${report.generated.length} generated, ${report.failures.length} failed${suffix}
+`
+    );
+    return report.failures.length === 0 ? 0 : 1;
+  }
+  if (command === "run") {
+    const runStarted = Date.now();
+    const toolRoot = dirname5(dirname5(fileURLToPath2(import.meta.url)));
+    const readOnly = [toolRoot];
+    try {
+      readOnly.push(modulesDirectory());
+    } catch {
+    }
+    const sandbox = detectSandbox(readOnly);
+    const allowUnsandboxed = process.env["TESTGAP_ALLOW_UNSANDBOXED_TESTS"] === "1";
+    if (sandbox === null && !allowUnsandboxed) {
+      process.stderr.write(
+        "test isolation is unavailable (no working bubblewrap); refusing to run untrusted tests\n"
+      );
+      return 2;
+    }
+    const runOptions = { sandbox, allowUnsandboxed };
+    const workspace = createWorkspace(root);
+    try {
+      const human = options.format === null;
+      const report = await generateTests(workspace, targets, generateOptions);
+      if (human) {
+        for (const entry2 of report.generated) {
+          process.stdout.write(
+            `wrote ${entry2.path} (${entry2.func.name}, attempt ${entry2.attempts})
+`
+          );
+        }
+      }
+      for (const failure of report.failures) {
+        process.stderr.write(`failed ${failure.func.id}: ${failure.error}
+`);
+      }
+      const files = report.generated.map((entry2) => entry2.path);
+      const runReport = files.length > 0 ? runInWorkspace(workspace, files, runOptions) : {
+        results: [],
+        passed: 0,
+        failed: 0,
+        skipped: 0,
+        collectionErrors: [],
+        exitCode: 0,
+        timedOut: false,
+        output: "",
+        ok: true
+      };
+      for (const test of runReport.results) {
+        if (human) {
+          process.stdout.write(
+            `${test.status.toUpperCase()} ${test.file} > ${test.name} (${Math.round(test.durationMs)}ms)
+`
+          );
+        }
+        for (const message of test.failureMessages) {
+          process.stderr.write(`${message}
+`);
+        }
+      }
+      for (const failure of runReport.collectionErrors) {
+        process.stderr.write(
+          `ERROR ${failure.file.length > 0 ? failure.file : "vitest"}: ${failure.message}
+`
+        );
+      }
+      if (runReport.timedOut) {
+        process.stderr.write("vitest run timed out\n");
+      }
+      let verified = 0;
+      let dropped = 0;
+      let failedBaseline = 0;
+      const verifiedTests = [];
+      const droppedTests = [];
+      for (const failure of report.failures) {
+        droppedTests.push({
+          functionId: failure.func.id,
+          testFile: "",
+          reason: `generation failed: ${failure.error.slice(0, 300)}`
+        });
+      }
+      if (!options.noMutate && report.generated.length > 0) {
+        const entries = report.generated.map((entry2) => ({
+          func: entry2.func,
+          testFile: entry2.path
+        }));
+        const funcByTest = new Map(
+          entries.map((entry2) => [entry2.testFile, entry2.func])
+        );
+        const outcomes = verifyInWorkspace(workspace, entries, runOptions);
+        for (const outcome of outcomes) {
+          const describe = (id) => {
+            const mutant = outcome.mutants.find(
+              (candidate) => candidate.id === id
+            );
+            return {
+              id,
+              description: mutant?.description ?? "",
+              line: mutant?.line ?? 0
+            };
+          };
+          for (const mutant of outcome.mutants) {
+            const state = outcome.killed.includes(mutant.id) ? "KILLED" : outcome.survived.includes(mutant.id) ? "SURVIVED" : "ERROR";
+            if (human) {
+              process.stdout.write(
+                `MUTANT ${state} ${mutant.id} (${mutant.description})
+`
+              );
+            }
+          }
+          for (const error of outcome.errors) {
+            process.stderr.write(`ERROR mutant ${error}
+`);
+          }
+          if (!outcome.baselinePassed) {
+            failedBaseline += 1;
+            droppedTests.push({
+              functionId: outcome.functionId,
+              testFile: outcome.testFile,
+              reason: "failed on the unchanged head"
+            });
+            process.stderr.write(
+              `ERROR baseline ${outcome.testFile}: failed on the unchanged head, not verified
+`
+            );
+            rmSync5(join9(workspace, outcome.testFile), { force: true });
+          } else if (outcome.verified) {
+            verified += 1;
+            verifiedTests.push({
+              functionId: outcome.functionId,
+              file: funcByTest.get(outcome.testFile)?.file ?? "",
+              testFile: outcome.testFile,
+              code: readFileSync6(join9(workspace, outcome.testFile), "utf8"),
+              caught: outcome.killed.map(describe),
+              mutantsTotal: outcome.mutants.length
+            });
+          } else {
+            dropped += 1;
+            droppedTests.push({
+              functionId: outcome.functionId,
+              testFile: outcome.testFile,
+              reason: outcome.mutants.length === 0 ? "no mutants could be generated" : `passed all ${outcome.mutants.length} mutants`
+            });
+            rmSync5(join9(workspace, outcome.testFile), { force: true });
+          }
+        }
+      }
+      if (options.format === null) {
+        const suffix = mocked ? " (mocked)" : "";
+        const headSummary = `${report.generated.length} generated, ${runReport.passed} pass on head`;
+        const baselineSummary = failedBaseline > 0 ? `, ${failedBaseline} failed baseline` : "";
+        process.stdout.write(
+          options.noMutate ? `${headSummary}${suffix}
+` : `${headSummary}, ${verified} verified, ${dropped} dropped${baselineSummary}${suffix}
+`
+        );
+        if (runReport.collectionErrors.length > 0) {
+          process.stdout.write(
+            `${runReport.collectionErrors.length} collection error(s)
+`
+          );
+        }
+        if (options.noMutate) {
+          process.stdout.write("mutation stage skipped (--no-mutate)\n");
+        }
+      } else {
+        const models = report.models.length > 0 ? report.models : [options.model ?? modelId()];
+        const data = buildReportData({
+          generated: report.generated.length,
+          passOnHead: runReport.passed,
+          verifiedTests,
+          dropped,
+          failedBaseline,
+          droppedTests,
+          mocked,
+          models,
+          usageByModel: report.models.length > 0 ? report.usageByModel : {},
+          usage: report.usage,
+          durationMs: Date.now() - runStarted
+        });
+        const text = renderReport(data, options.format);
+        if (options.out === null) {
+          process.stdout.write(text.endsWith("\n") ? text : `${text}
+`);
+        } else {
+          writeFileSync4(resolve(options.out), text);
+        }
+      }
+      return runReport.ok && report.failures.length === 0 && failedBaseline === 0 ? 0 : 1;
+    } finally {
+      removeWorkspace(workspace);
+    }
+  }
+  const untested = usage.filter((entry2) => !entry2.tested).map((entry2) => entry2.function.name).sort();
+  const names = untested.length > 0 ? untested.join(", ") : "none";
+  process.stdout.write(
+    `${usage.length} changed, ${untested.length} untested: ${names}
+`
+  );
+  return 0;
+}
+var entry = process.argv[1];
+if (entry !== void 0 && isThisModule(entry)) {
+  process.exitCode = await main(process.argv.slice(2));
+}
+function isThisModule(entry2) {
+  try {
+    return realpathSync(entry2) === realpathSync(fileURLToPath2(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+export {
+  main
+};

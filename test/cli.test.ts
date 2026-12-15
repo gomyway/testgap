@@ -18,12 +18,16 @@ const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 
 const temporaryRoots: string[] = [];
 let savedKey: string | undefined;
+let savedUnsandboxed: string | undefined;
 let stdoutChunks: string[];
 let stderrChunks: string[];
 
 beforeEach(() => {
   savedKey = process.env["FIREWORKS_API_KEY"];
+  savedUnsandboxed = process.env["TESTGAP_ALLOW_UNSANDBOXED_TESTS"];
   process.env["FIREWORKS_API_KEY"] = "placeholder-not-real";
+  // Trusted unit tests only: the CLI refuses untrusted runs without bwrap.
+  process.env["TESTGAP_ALLOW_UNSANDBOXED_TESTS"] = "1";
   stdoutChunks = [];
   stderrChunks = [];
   vi.spyOn(process.stdout, "write").mockImplementation((chunk: unknown) => {
@@ -41,6 +45,11 @@ afterEach(() => {
     delete process.env["FIREWORKS_API_KEY"];
   } else {
     process.env["FIREWORKS_API_KEY"] = savedKey;
+  }
+  if (savedUnsandboxed === undefined) {
+    delete process.env["TESTGAP_ALLOW_UNSANDBOXED_TESTS"];
+  } else {
+    process.env["TESTGAP_ALLOW_UNSANDBOXED_TESTS"] = savedUnsandboxed;
   }
   vi.restoreAllMocks();
   while (temporaryRoots.length > 0) {

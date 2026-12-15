@@ -122,7 +122,9 @@ describe("runTests", () => {
         ".testgap/mixed.testgap.test.ts": MIXED_TEST,
       });
 
-      const report = runTests(root, [".testgap/mixed.testgap.test.ts"]);
+      const report = runTests(root, [".testgap/mixed.testgap.test.ts"], {
+        allowUnsandboxed: true,
+      });
 
       expect(report.timedOut).toBe(false);
       expect(report.passed).toBe(1);
@@ -157,6 +159,7 @@ describe("runTests", () => {
 
       const report = runTests(root, [".testgap/mixed.testgap.test.ts"], {
         timeoutMs: 1,
+        allowUnsandboxed: true,
       });
 
       expect(report.timedOut).toBe(true);
@@ -182,10 +185,14 @@ describe("runTests", () => {
           'throw new Error("boom at collection");\n',
       });
 
-      const report = runTests(root, [
-        ".testgap/healthy.testgap.test.ts",
-        ".testgap/broken.testgap.test.ts",
-      ]);
+      const report = runTests(
+        root,
+        [
+          ".testgap/healthy.testgap.test.ts",
+          ".testgap/broken.testgap.test.ts",
+        ],
+        { allowUnsandboxed: true },
+      );
 
       expect(report.passed).toBe(1);
       expect(report.collectionErrors).toHaveLength(1);

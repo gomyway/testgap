@@ -31,9 +31,13 @@ export function vitestBin(): string {
   return join(packageRoot("vitest"), "vitest.mjs");
 }
 
-/** Absolute path of the TypeScript compiler script. */
-export function tscBin(): string {
-  return join(packageRoot("typescript"), "bin", "tsc");
+/** Resolves a package, or null when it is not installed. */
+export function tryResolve(name: string): string | null {
+  try {
+    return require.resolve(name);
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -47,9 +51,6 @@ export function modulesDirectory(): string {
   if (basename(parent) === "node_modules") {
     return parent;
   }
-  const local = join(dirname(packageRoot("typescript")), "..");
-  if (existsSync(join(local, "node_modules"))) {
-    return join(local, "node_modules");
-  }
-  return parent;
+  const local = join(parent, "node_modules");
+  return existsSync(local) ? local : parent;
 }

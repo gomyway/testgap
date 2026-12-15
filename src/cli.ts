@@ -15,7 +15,7 @@
  */
 
 import { readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseUnifiedDiff } from "./diff.js";
 import { changedFunctions } from "./functions.js";
@@ -36,13 +36,16 @@ import {
   type ReportFormat,
   type VerifiedTest,
 } from "./report.js";
+import { modulesDirectory } from "./deps.js";
 import {
   createWorkspace,
   removeWorkspace,
   runInWorkspace,
   verifyInWorkspace,
+  type RunOptions,
   type RunReport,
 } from "./runner.js";
+import { detectSandbox } from "./sandbox.js";
 import { analyzeUsage } from "./untested.js";
 
 interface Options {
@@ -382,6 +385,23 @@ async function runCommand(
   // the copy, so the analysed tree stays byte-for-byte unchanged.
   if (command === "run") {
     const runStarted = Date.now();
+    const toolRoot = dirname(dirname(fileURLToPath(import.meta.url)));
+    const readOnly: string[] = [toolRoot];
+    try {
+      readOnly.push(modulesDirectory());
+    } catch {
+      // Dependencies are checked later; the sandbox only needs what exists.
+    }
+    const sandbox = detectSandbox(readOnly);
+    const allowUnsandboxed =
+      process.env["TESTGAP_ALLOW_UNSANDBOXED_TESTS"] === "1";
+    if (sandbox === null && !allowUnsandboxed) {
+      process.stderr.write(
+        "test isolation is unavailable (no working bubblewrap); refusing to run untrusted tests\n",
+      );
+      return 2;
+    }
+    const runOptions: RunOptions = { sandbox, allowUnsandboxed };
     const workspace = createWorkspace(root);
     try {
       const human = options.format === null;
@@ -400,7 +420,7 @@ async function runCommand(
       const files = report.generated.map((entry) => entry.path);
       const runReport: RunReport =
         files.length > 0
-          ? runInWorkspace(workspace, files)
+          ? runInWorkspace(workspace, files, runOptions)
           : {
               results: [],
               passed: 0,
@@ -451,7 +471,7 @@ async function runCommand(
         const funcByTest = new Map(
           entries.map((entry) => [entry.testFile, entry.func]),
         );
-        const outcomes = verifyInWorkspace(workspace, entries);
+        const outcomes = verifyInWorkspace(workspace, entries, runOptions);
         for (const outcome of outcomes) {
           const describe = (id: string): CaughtMutant => {
             const mutant = outcome.mutants.find(

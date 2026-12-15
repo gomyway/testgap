@@ -70,6 +70,47 @@ npx tsx src/cli.ts run \
   --mock fixtures/mock/generate-responses.json --no-mutate
 ```
 
+## GitHub Action
+
+`action.yml` runs the pipeline on `pull_request`. It fetches the PR base,
+analyses the checked-out head, creates or updates one sticky report comment
+(marked `<!-- testgap-action -->`) and writes the job summary. Model or API
+errors produce a warning and never fail the pull request.
+
+```yaml
+permissions:
+  contents: read
+  pull-requests: write
+steps:
+  - uses: actions/checkout@v4
+    with:
+      fetch-depth: 0
+  - uses: your-org/testgap@v1
+    with:
+      fireworks-api-key: ${{ secrets.FIREWORKS_API_KEY }}
+      github-token: ${{ secrets.GITHUB_TOKEN }}
+```
+
+The complete short workflow is `examples/testgap.yml`: it checks out the PR
+with `persist-credentials: false` and uses the trusted published action
+(`gomyway/testgap@public-main`; pin the published commit SHA in production),
+never a copy of the action from the pull request. The action bundle is the
+committed `dist/action.js` (runtime `node20`).
+
+Untrusted code — the PR's modules and the generated tests — runs only inside
+bubblewrap: every namespace unshared (network included), the host filesystem
+mostly absent, the runtime and the action's own files read-only, a
+loopback-only `/etc/hosts`, the disposable workspace as the only writable
+tree, and a cleared environment. Without a working sandbox the action fails
+closed: it warns and records that nothing ran. The GitHub token never reaches
+the child process; only the action itself reads it, to find its own comment
+and to update only that one.
+
+Vitest cannot be bundled, so the action installs its own pinned dependencies
+(`npm ci --ignore-scripts --omit=dev`) from its committed lockfile when they
+are absent; TypeScript stays an external runtime dependency resolved the same
+way.
+
 ## Demo and packaging
 
 `npm run demo` builds a throwaway two-commit repository from

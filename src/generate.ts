@@ -9,10 +9,9 @@
  * model. Files that still fail are removed and reported.
  */
 
-import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
-import { tscBin } from "./deps.js";
+import * as ts from "typescript";
 import type { ChangedFunction } from "./functions.js";
 import type { ChatMessage, ChatOptions, LlmResult, LlmUsage } from "./llm.js";
 import { chatComplete } from "./llm.js";
@@ -60,23 +59,6 @@ export interface GenerateReport {
 
 const MAX_ATTEMPTS = 2;
 const SAMPLE_MAX_LINES = 60;
-const TSC_FLAGS = [
-  "--noEmit",
-  "--strict",
-  "--exactOptionalPropertyTypes",
-  "--noUncheckedIndexedAccess",
-  "--noImplicitOverride",
-  "--target",
-  "ES2023",
-  "--lib",
-  "ES2023",
-  "--module",
-  "NodeNext",
-  "--moduleResolution",
-  "NodeNext",
-  "--skipLibCheck",
-  "--forceConsistentCasingInFileNames",
-] as const;
 
 function toPosix(path: string): string {
   return path.split(sep).join("/");
@@ -230,21 +212,44 @@ Rewrite the complete test file so it type-checks. Reply with the raw TypeScript 
   ];
 }
 
-/** Runs `tsc --noEmit` over one file and returns the compiler error lines. */
-export function typeCheck(root: string, file: string): string[] {
-  const bin = tscBin();
-  const result = spawnSync(
-    process.execPath,
-    [bin, ...TSC_FLAGS, file],
-    { cwd: root, encoding: "utf8", timeout: 120_000 },
-  );
-  if (result.status === 0) {
-    return [];
+function formatDiagnostic(diagnostic: ts.Diagnostic): string {
+  const text = ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n");
+  if (diagnostic.file !== undefined && diagnostic.start !== undefined) {
+    const position = diagnostic.file.getLineAndCharacterOfPosition(
+      diagnostic.start,
+    );
+    return `${diagnostic.file.fileName}(${position.line + 1},${
+      position.character + 1
+    }): error TS${diagnostic.code}: ${text}`;
   }
-  const output = `${result.stdout ?? ""}${result.stderr ?? ""}`.trim();
-  return output.length > 0
-    ? output.split("\n").filter((line) => line.length > 0)
-    : [`tsc exited with status ${result.status ?? "error"}`];
+  return `error TS${diagnostic.code}: ${text}`;
+}
+
+/**
+ * Type-checks one generated file with the TypeScript compiler API.
+ *
+ * The compiler is bundled into the build, so this works without any
+ * `node_modules` of its own.
+ */
+export function typeCheck(root: string, file: string): string[] {
+  const options: ts.CompilerOptions = {
+    noEmit: true,
+    strict: true,
+    exactOptionalPropertyTypes: true,
+    noUncheckedIndexedAccess: true,
+    noImplicitOverride: true,
+    target: ts.ScriptTarget.ES2023,
+    lib: ["lib.es2023.d.ts"],
+    module: ts.ModuleKind.NodeNext,
+    moduleResolution: ts.ModuleResolutionKind.NodeNext,
+    skipLibCheck: true,
+    forceConsistentCasingInFileNames: true,
+  };
+  const program = ts.createProgram({
+    rootNames: [join(root, file)],
+    options,
+  });
+  return ts.getPreEmitDiagnostics(program).map(formatDiagnostic);
 }
 
 function readSampleTest(root: string, override: string | null): string | null {

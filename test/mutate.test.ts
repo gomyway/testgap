@@ -213,10 +213,14 @@ describe("mutation verification", () => {
       });
       const [func] = extractFunctions("src/math.ts", moduleSource);
 
-      const outcomes = verifyGeneratedTests(root, [
-        { func: func as ChangedFunction, testFile: ".testgap/vacuous.testgap.test.ts" },
-        { func: func as ChangedFunction, testFile: ".testgap/real.testgap.test.ts" },
-      ]);
+      const outcomes = verifyGeneratedTests(
+        root,
+        [
+          { func: func as ChangedFunction, testFile: ".testgap/vacuous.testgap.test.ts" },
+          { func: func as ChangedFunction, testFile: ".testgap/real.testgap.test.ts" },
+        ],
+        { allowUnsandboxed: true },
+      );
 
       const vacuous = outcomes.find(
         (outcome) => outcome.testFile === ".testgap/vacuous.testgap.test.ts",
@@ -253,12 +257,16 @@ describe("mutation verification", () => {
       });
       const [func] = extractFunctions("src/math.ts", moduleSource);
 
-      const [outcome] = verifyGeneratedTests(root, [
-        {
-          func: func as ChangedFunction,
-          testFile: ".testgap/wrong.testgap.test.ts",
-        },
-      ]);
+      const [outcome] = verifyGeneratedTests(
+        root,
+        [
+          {
+            func: func as ChangedFunction,
+            testFile: ".testgap/wrong.testgap.test.ts",
+          },
+        ],
+        { allowUnsandboxed: true },
+      );
 
       expect(outcome?.baselinePassed).toBe(false);
       expect(outcome?.verified).toBe(false);
