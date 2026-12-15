@@ -1,0 +1,184 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  chatComplete,
+  DEFAULT_MODEL,
+  LlmError,
+  modelId,
+} from "../src/llm.js";
+
+const RESPONSE_BODY = {
+  model: "accounts/fireworks/models/llama-v3p1-8b-instruct",
+  choices: [{ message: { role: "assistant", content: "pong" } }],
+  usage: { prompt_tokens: 18, completion_tokens: 1, total_tokens: 19 },
+};
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+function asFetch(
+  impl: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>,
+): typeof fetch {
+  return impl as typeof fetch;
+}
+
+const messages = [{ role: "user" as const, content: "ping" }];
+
+let savedKey: string | undefined;
+let savedModel: string | undefined;
+
+beforeEach(() => {
+  savedKey = process.env["FIREWORKS_API_KEY"];
+  savedModel = process.env["TESTGAP_MODEL"];
+  process.env["FIREWORKS_API_KEY"] = "test-key-not-real";
+  delete process.env["TESTGAP_MODEL"];
+});
+
+afterEach(() => {
+  if (savedKey === undefined) {
+    delete process.env["FIREWORKS_API_KEY"];
+  } else {
+    process.env["FIREWORKS_API_KEY"] = savedKey;
+  }
+  if (savedModel === undefined) {
+    delete process.env["TESTGAP_MODEL"];
+  } else {
+    process.env["TESTGAP_MODEL"] = savedModel;
+  }
+  vi.restoreAllMocks();
+});
+
+describe("chatComplete", () => {
+  it("returns text, model, usage and elapsed time from the response", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse(RESPONSE_BODY));
+
+    const result = await chatComplete({
+      messages,
+      fetchImpl: asFetch(fetchMock),
+      sleep: async () => {},
+    });
+
+    expect(result.text).toBe("pong");
+    expect(result.model).toBe(RESPONSE_BODY.model);
+    expect(result.usage).toEqual({
+      promptTokens: 18,
+      completionTokens: 1,
+      totalTokens: 19,
+    });
+    expect(result.ms).toBeGreaterThanOrEqual(0);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends the key, the model and the messages to the chat endpoint", async () => {
+    const calls: { url: string; init: RequestInit }[] = [];
+    const fetchMock = asFetch(async (input, init) => {
+      calls.push({ url: String(input), init: init ?? {} });
+      return jsonResponse(RESPONSE_BODY);
+    });
+
+    await chatComplete({
+      messages,
+      model: "accounts/fireworks/models/custom-open-weight",
+      baseUrl: "https://example.invalid/v1",
+      fetchImpl: fetchMock,
+      sleep: async () => {},
+    });
+
+    expect(calls).toHaveLength(1);
+    const call = calls[0];
+    expect(call?.url).toBe("https://example.invalid/v1/chat/completions");
+    const headers = call?.init.headers as Record<string, string>;
+    expect(headers.authorization).toBe("Bearer test-key-not-real");
+    const body = JSON.parse(String(call?.init.body)) as {
+      model: string;
+      messages: unknown;
+    };
+    expect(body.model).toBe("accounts/fireworks/models/custom-open-weight");
+    expect(body.messages).toEqual(messages);
+  });
+
+  it("retries a 429 with backoff and then succeeds", async () => {
+    const delays: number[] = [];
+    let calls = 0;
+    const fetchMock = vi.fn(async () => {
+      calls += 1;
+      return calls === 1
+        ? jsonResponse({ error: "rate limited" }, 429)
+        : jsonResponse(RESPONSE_BODY);
+    });
+
+    const result = await chatComplete({
+      messages,
+      fetchImpl: asFetch(fetchMock),
+      sleep: async (ms) => {
+        delays.push(ms);
+      },
+    });
+
+    expect(result.text).toBe("pong");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(delays).toEqual([250]);
+  });
+
+  it("retries 5xx responses and raises once retries are exhausted", async () => {
+    const delays: number[] = [];
+    const fetchMock = vi.fn(async () => jsonResponse({ error: "boom" }, 503));
+
+    await expect(
+      chatComplete({
+        messages,
+        maxRetries: 2,
+        fetchImpl: asFetch(fetchMock),
+        sleep: async (ms) => {
+          delays.push(ms);
+        },
+      }),
+    ).rejects.toMatchObject({ status: 503 });
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(delays).toEqual([250, 500]);
+  });
+
+  it("does not retry a 400", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({ error: "bad" }, 400));
+
+    const failure = chatComplete({
+      messages,
+      fetchImpl: asFetch(fetchMock),
+      sleep: async () => {},
+    });
+
+    await expect(failure).rejects.toBeInstanceOf(LlmError);
+    await expect(failure).rejects.toMatchObject({ status: 400 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("fails without calling the network when the key is missing", async () => {
+    delete process.env["FIREWORKS_API_KEY"];
+    const fetchMock = vi.fn(async () => jsonResponse(RESPONSE_BODY));
+
+    await expect(
+      chatComplete({ messages, fetchImpl: asFetch(fetchMock) }),
+    ).rejects.toMatchObject({
+      message: "FIREWORKS_API_KEY not set",
+      status: null,
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("modelId", () => {
+  it("defaults to an open-weight Fireworks model", () => {
+    expect(modelId()).toBe(DEFAULT_MODEL);
+    expect(DEFAULT_MODEL.startsWith("accounts/fireworks/models/")).toBe(true);
+  });
+
+  it("honours TESTGAP_MODEL", () => {
+    process.env["TESTGAP_MODEL"] = "accounts/fireworks/models/other";
+
+    expect(modelId()).toBe("accounts/fireworks/models/other");
+  });
+});

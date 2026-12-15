@@ -34,7 +34,39 @@ npx tsx src/cli.ts functions --diff fixtures/basic/pr.diff --root fixtures/basic
 
 # summarise how many of them no test imports and calls
 npx tsx src/cli.ts analyze --diff fixtures/basic/pr.diff --root fixtures/basic/head
+
+# send one tiny completion and print model, tokens and duration
+npx tsx src/cli.ts ping
+
+# same, answered from a canned response instead of the network
+FIREWORKS_API_KEY=placeholder npx tsx src/cli.ts ping --mock fixtures/mock/ping-response.json
 ```
+
+`ping` exits 2 with `FIREWORKS_API_KEY not set` when the key is absent. When
+`--mock` is used the output line ends in `(mocked)` so the evidence is never
+mistaken for a live call.
+
+## Models and configuration
+
+- `TESTGAP_MODEL` — model id. Defaults to
+  `accounts/fireworks/models/llama-v3p1-8b-instruct`, an open-weight model
+  served by Fireworks. The Fireworks chat completions API takes open-weight
+  model ids under `accounts/fireworks/models/`; a Nexus Auto routing id is not
+  a Fireworks model id, so it is not used here.
+- `FIREWORKS_API_KEY` — read only from the environment; never stored in the
+  repository.
+- `TESTGAP_FIREWORKS_BASE_URL` — optional override of the API base URL, for
+  example when pointing the client at a local mock server.
+
+Requests to `chat/completions` are retried with exponential backoff on HTTP 429
+and 5xx; other failures are raised immediately.
+
+## Cost
+
+`src/pricing.ts` provides a labelled estimate only: approximate public list
+prices in US dollars per million tokens, for budgeting and display. The
+provider's invoice is authoritative, and models without a price entry get no
+estimate rather than a guess.
 
 ## Layout
 

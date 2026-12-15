@@ -1,0 +1,180 @@
+/**
+ * Minimal client for the OpenAI-compatible Fireworks chat completions API.
+ *
+ * The model comes from `TESTGAP_MODEL` and defaults to an open-weight model id
+ * served by Fireworks. The API key is read only from `FIREWORKS_API_KEY` in the
+ * environment; nothing is read from disk or from repository files.
+ *
+ * Transient failures (HTTP 429 and 5xx) are retried with exponential backoff.
+ * Every other failure is raised immediately as an `LlmError`.
+ */
+
+/** One message in the chat transcript. */
+export interface ChatMessage {
+  readonly role: "system" | "user" | "assistant";
+  readonly content: string;
+}
+
+/** Token accounting reported by the provider. */
+export interface LlmUsage {
+  readonly promptTokens: number;
+  readonly completionTokens: number;
+  readonly totalTokens: number;
+}
+
+/** Result of a successful completion. */
+export interface LlmResult {
+  readonly text: string;
+  readonly model: string;
+  readonly usage: LlmUsage;
+  /** Wall-clock duration of the call, including retries, in milliseconds. */
+  readonly ms: number;
+}
+
+/** Options for one completion request. */
+export interface ChatOptions {
+  readonly messages: readonly ChatMessage[];
+  readonly model?: string;
+  readonly maxTokens?: number;
+  readonly temperature?: number;
+  /** Overrides the HTTP client; used by tests and by mocked runs. */
+  readonly fetchImpl?: typeof fetch;
+  /** Overrides the API base URL; used by tests and by mocked runs. */
+  readonly baseUrl?: string;
+  /** Retries after the first attempt. Default 3. */
+  readonly maxRetries?: number;
+  /** Overrides the backoff delay; used by tests. */
+  readonly sleep?: (ms: number) => Promise<void>;
+}
+
+/** A failed completion request. */
+export class LlmError extends Error {
+  readonly status: number | null;
+
+  constructor(message: string, status: number | null) {
+    super(message);
+    this.name = "LlmError";
+    this.status = status;
+  }
+}
+
+/** Open-weight default model, served by Fireworks. */
+export const DEFAULT_MODEL = "accounts/fireworks/models/llama-v3p1-8b-instruct";
+
+/** Public, documented Fireworks inference base URL. */
+export const DEFAULT_BASE_URL = "https://api.fireworks.ai/inference/v1";
+
+const BASE_BACKOFF_MS = 250;
+const MAX_BACKOFF_MS = 4_000;
+
+/** Resolves the model id for this run. */
+export function modelId(): string {
+  const configured = process.env["TESTGAP_MODEL"];
+  return configured !== undefined && configured.length > 0
+    ? configured
+    : DEFAULT_MODEL;
+}
+
+/** Whether a key is present. Never returns or logs the key itself. */
+export function hasApiKey(): boolean {
+  const key = process.env["FIREWORKS_API_KEY"];
+  return key !== undefined && key.length > 0;
+}
+
+function backoffMs(attempt: number): number {
+  return Math.min(BASE_BACKOFF_MS * 2 ** attempt, MAX_BACKOFF_MS);
+}
+
+interface ChatCompletionResponse {
+  readonly model?: string;
+  readonly choices?: readonly {
+    readonly message?: { readonly content?: string };
+  }[];
+  readonly usage?: {
+    readonly prompt_tokens?: number;
+    readonly completion_tokens?: number;
+    readonly total_tokens?: number;
+  };
+}
+
+function readUsage(response: ChatCompletionResponse): LlmUsage {
+  const usage = response.usage;
+  const promptTokens = usage?.prompt_tokens ?? 0;
+  const completionTokens = usage?.completion_tokens ?? 0;
+  return {
+    promptTokens,
+    completionTokens,
+    totalTokens: usage?.total_tokens ?? promptTokens + completionTokens,
+  };
+}
+
+/**
+ * Requests one chat completion and returns the text, model, usage and elapsed
+ * time.
+ *
+ * Throws `LlmError` when the key is missing, when the request fails
+ * permanently, or when every retry is exhausted.
+ */
+export async function chatComplete(options: ChatOptions): Promise<LlmResult> {
+  const apiKey = process.env["FIREWORKS_API_KEY"];
+  if (apiKey === undefined || apiKey.length === 0) {
+    throw new LlmError("FIREWORKS_API_KEY not set", null);
+  }
+
+  const doFetch = options.fetchImpl ?? fetch;
+  const baseUrl =
+    options.baseUrl ??
+    process.env["TESTGAP_FIREWORKS_BASE_URL"] ??
+    DEFAULT_BASE_URL;
+  const url = `${baseUrl.replace(/\/+$/, "")}/chat/completions`;
+  const model = options.model ?? modelId();
+  const maxRetries = options.maxRetries ?? 3;
+  const sleep =
+    options.sleep ??
+    ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+
+  const body = JSON.stringify({
+    model,
+    messages: options.messages,
+    max_tokens: options.maxTokens ?? 256,
+    temperature: options.temperature ?? 0,
+  });
+
+  const started = Date.now();
+  for (let attempt = 0; ; attempt += 1) {
+    const response = await doFetch(url, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${apiKey}`,
+      },
+      body,
+    });
+
+    if (response.ok) {
+      const data = (await response.json()) as ChatCompletionResponse;
+      const text = data.choices?.[0]?.message?.content ?? "";
+      return {
+        text,
+        model: data.model ?? model,
+        usage: readUsage(data),
+        ms: Date.now() - started,
+      };
+    }
+
+    const status = response.status;
+    const retryable = status === 429 || status >= 500;
+    if (retryable && attempt < maxRetries) {
+      await sleep(backoffMs(attempt));
+      continue;
+    }
+
+    const detail = (await response.text()).slice(0, 500);
+    throw new LlmError(
+      `chat completion failed with HTTP ${status}${
+        detail.length > 0 ? `: ${detail}` : ""
+      }`,
+      status,
+    );
+  }
+}
