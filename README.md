@@ -226,6 +226,19 @@ demo page replays it from its recording
 [`web/recordings/pr-867.json`](web/recordings/pr-867.json) under the label
 LIVE.
 
+Three more live runs (all with `--model auto`) are recorded alongside their
+mocked runs:
+
+- [`examples/real-diffs/is-pr-207/live/`](examples/real-diffs/is-pr-207/live/README.md)
+  — LIVE, provider-reported model `deepseek-v4p1-flash-1214-ultrafast`,
+  3 tests generated, 2 verified
+- [`examples/real-diffs/is-pr-217/live/`](examples/real-diffs/is-pr-217/live/README.md)
+  — LIVE, provider-reported model `deepseek-v4p1-flash-1214-ultrafast`,
+  1 test generated, 1 verified
+- [`examples/real-diffs/ky-pr-877/live/`](examples/real-diffs/ky-pr-877/live/README.md)
+  — LIVE (failed), provider-reported model `glm-5p3`, generation failed,
+  0 tests generated
+
 When no valid key is available — missing, empty, or rejected by the provider —
 the demo does not show an error page: it loads that recorded canonical run and
 plays it end to end with a visible banner saying it is a recorded run, not a

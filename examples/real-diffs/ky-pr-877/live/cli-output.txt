@@ -1,0 +1,70 @@
+<!-- testgap -->
+
+### TestGap
+
+0 generated, 0 pass on head, 0 verified, 0 dropped
+
+No verified tests.
+
+## Dropped tests
+
+- no file (`source/core/Ky.ts#Ky.create`): generation failed (model): model returned an empty answer: text was empty (HTTP 200, finish_reason: length)
+- no file (`source/core/Ky.ts#Ky.create`): generation failed (compile): <workspace>/.testgap/create.testgap.test.ts(17,60): error TS2322: Type '(request: Request) => Promise<Response>' is not assignable to type '(input: Input, init?: RequestInit | undefined) => Promise<Response>'.
+  Types of parameters 'request' and 'input' are incompatible.
+    Type 'Input'
+
+## Run details
+
+- model: `glm-5p3`
+- tokens: 14908
+- estimated cost: not estimated (Approximate public list price, USD per 1M tokens; verify against the provider's pricing page.)
+- duration: 89639 ms
+- version: 0.1.0
+model probe ok: provider reported deepseek-v4p1-flash-1214-ultrafast
+failed source/core/Ky.ts#Ky.create [model]: model returned an empty answer: text was empty (HTTP 200, finish_reason: length)
+failed source/core/Ky.ts#Ky.create [compile]: <workspace>/.testgap/create.testgap.test.ts(17,60): error TS2322: Type '(request: Request) => Promise<Response>' is not assignable to type '(input: Input, init?: RequestInit | undefined) => Promise<Response>'.
+  Types of parameters 'request' and 'input' are incompatible.
+    Type 'Input' is not assignable to type 'Request'.
+      Type 'string' is not assignable to type 'Request'.
+<workspace>/.testgap/create.testgap.test.ts(36,56): error TS2322: Type '(request: Request) => Promise<Response>' is not assignable to type '(input: Input, init?: RequestInit | undefined) => Promise<Response>'.
+  Types of parameters 'request' and 'input' are incompatible.
+    Type 'Input' is not assignable to type 'Request'.
+      Type 'string' is not assignable to type 'Request'.
+<workspace>/.testgap/create.testgap.test.ts(51,4): error TS2322: Type '(request: Request) => Promise<Response>' is not assignable to type '(input: Input, init?: RequestInit | undefined) => Promise<Response>'.
+  Types of parameters 'request' and 'input' are incompatible.
+    Type 'Input' is not assignable to type 'Request'.
+      Type 'string' is not assignable to type 'Request'.
+<workspace>/.testgap/create.testgap.test.ts(68,4): error TS2322: Type '(request: Request) => Promise<Response>' is not assignable to type '(input: Input, init?: RequestInit | undefined) => Promise<Response>'.
+  Types of parameters 'request' and 'input' are incompatible.
+    Type 'Input' is not assignable to type 'Request'.
+      Type 'string' is not assignable to type 'Request'.
+<workspace>/.testgap/create.testgap.test.ts(111,4): error TS2322: Type '(request: Request) => Promise<Response>' is not assignable to type '(input: Input, init?: RequestInit | undefined) => Promise<Response>'.
+  Types of parameters 'request' and 'input' are incompatible.
+    Type 'Input' is not assignable to type 'Request'.
+      Type 'string' is not assignable to type 'Request'.
+<workspace>/.testgap/create.testgap.test.ts(115,15): error TS2339: Property 'headers' does not exist on type 'BeforeRequestState'.
+<workspace>/.testgap/create.testgap.test.ts(130,6): error TS2322: Type '(_request: any, _options: any, response: any) => Promise<Response>' is not assignable to type 'AfterResponseHook'.
+  Target signature provides too few arguments. Expected 3 or more, but got 1.
+<workspace>/.testgap/create.testgap.test.ts(130,13): error TS7006: Parameter '_request' implicitly has an 'any' type.
+<workspace>/.testgap/create.testgap.test.ts(130,23): error TS7006: Parameter '_options' implicitly has an 'any' type.
+<workspace>/.testgap/create.testgap.test.ts(130,33): error TS7006: Parameter 'response' implicitly has an 'any' type.
+<workspace>/.testgap/create.testgap.test.ts(239,7): error TS2322: Type '(error: BeforeErrorState) => BeforeErrorState' is not assignable to type 'BeforeErrorHook'.
+  Type 'BeforeErrorState' is not assignable to type 'Error | Promise<Error>'.
+<workspace>/.testgap/create.testgap.test.ts(240,14): error TS2339: Property 'message' does not exist on type 'BeforeErrorState'.
+<workspace>/.testgap/create.testgap.test.ts(240,42): error TS2339: Property 'message' does not exist on type 'BeforeErrorState'.
+<workspace>/.testgap/create.testgap.test.ts(289,4): error TS2322: Type '(request: Request) => Promise<Response>' is not assignable to type '(input: Input, init?: RequestInit | undefined) => Promise<Response>'.
+  Types of parameters 'request' and 'input' are incompatible.
+    Type 'Input' is not assignable to type 'Request'.
+      Type 'string' is not assignable to type 'Request'.
+<workspace>/.testgap/create.testgap.test.ts(303,29): error TS2322: Type '(request: Request) => Promise<Response>' is not assignable to type '(input: Input, init?: RequestInit | undefined) => Promise<Response>'.
+  Types of parameters 'request' and 'input' are incompatible.
+    Type 'Input' is not assignable to type 'Request'.
+      Type 'string' is not assignable to type 'Request'.
+<workspace>/.testgap/create.testgap.test.ts(342,6): error TS2322: Type '(value: unknown) => { value: unknown; issues: { message: string; }[]; }' is not assignable to type '(value: unknown, options?: StandardSchemaV1Options | undefined) => StandardSchemaV1Result<unknown> | Promise<StandardSchemaV1Result<unknown>>'.
+  Type '{ value: unknown; issues: { message: string; }[]; }' is not assignable to type 'StandardSchemaV1Result<unknown> | Promise<StandardSchemaV1Result<unknown>>'.
+    Type '{ value: unknown; issues: { message: string; }[]; }' is not assignable to type 'StandardSchemaV1SuccessResult<unknown> | Promise<StandardSchemaV1Result<unknown>>'.
+      Type '{ value: unknown; issues: { message: string; }[]; }' is not assignable to type 'StandardSchemaV1SuccessResult<unknown>'.
+        Types of property 'issues' are incompatible.
+          Type '{ message: string; }[]' is not assignable to type 'undefined'.
+<workspace>/.testgap/create.testgap.test.ts(426,6): error TS7030: Not all code paths return a value.
+live run generated zero tests; treating the run as failed
