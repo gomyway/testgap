@@ -373,3 +373,49 @@ describe("cli run", () => {
     120_000,
   );
 });
+
+describe("cli strict live runs", () => {
+  it(
+    "refuses a live run with no explicit model",
+    async () => {
+      delete process.env["TESTGAP_MODEL"];
+      const { root, diffPath } = makeProject("");
+
+      const code = await main(["run", "--diff", diffPath, "--root", root]);
+
+      expect(code).toBe(2);
+      expect(stderr()).toContain("no model configured");
+    },
+    60_000,
+  );
+
+  it(
+    "stops with the HTTP status when the auto probe is rejected",
+    async () => {
+      delete process.env["TESTGAP_MODEL"];
+      const fetchMock = vi.fn(
+        async () => new Response("Model not found", { status: 404 }),
+      );
+      vi.stubGlobal("fetch", fetchMock);
+      const { root, diffPath } = makeProject("");
+      try {
+        const code = await main([
+          "run",
+          "--diff",
+          diffPath,
+          "--root",
+          root,
+          "--model",
+          "auto",
+        ]);
+
+        expect(code).toBe(1);
+        expect(stderr()).toContain('model probe for "auto" failed: HTTP 404');
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+    60_000,
+  );
+});

@@ -16,6 +16,12 @@ export function modelId(): string {
     : DEFAULT_MODEL;
 }
 
+/** The explicitly configured model id, or null when none was given. */
+export function explicitModel(): string | null {
+  const configured = process.env["TESTGAP_MODEL"];
+  return configured !== undefined && configured.length > 0 ? configured : null;
+}
+
 /**
  * Default output budget for one generation call.
  *

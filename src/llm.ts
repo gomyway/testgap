@@ -158,7 +158,15 @@ export async function chatComplete(options: ChatOptions): Promise<LlmResult> {
     });
 
     if (response.ok) {
-      const data = (await response.json()) as ChatCompletionResponse;
+      let data: ChatCompletionResponse;
+      try {
+        data = (await response.json()) as ChatCompletionResponse;
+      } catch {
+        throw new LlmError(
+          `model response was not valid JSON (HTTP ${response.status})`,
+          response.status,
+        );
+      }
       const text = data.choices?.[0]?.message?.content ?? "";
       const finishReason = data.choices?.[0]?.finish_reason ?? null;
       if (finishReason === "length" && !lengthRetried) {
@@ -167,6 +175,12 @@ export async function chatComplete(options: ChatOptions): Promise<LlmResult> {
         lengthRetried = true;
         currentMaxTokens *= 2;
         continue;
+      }
+      if (text.trim().length === 0) {
+        throw new LlmError(
+          `model returned an empty answer (HTTP ${response.status})`,
+          response.status,
+        );
       }
       return {
         text,

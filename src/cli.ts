@@ -27,7 +27,7 @@ import {
 } from "./git.js";
 import { chatComplete, hasApiKey, LlmError } from "./llm.js";
 import type { ChatOptions } from "./llm.js";
-import { modelId } from "./llm.js";
+import { explicitModel } from "./config.js";
 import {
   buildReportData,
   renderReport,
@@ -281,6 +281,13 @@ async function runPing(options: Options): Promise<number> {
     mocked = true;
     fetchImpl = makeMockFetch(loadMockResponses(options.mock));
   }
+  const pingModel = options.model ?? explicitModel();
+  if (!mocked && pingModel === null) {
+    process.stderr.write(
+      'no model configured: pass --model <id> or set TESTGAP_MODEL (use "auto" to let the route choose)\n',
+    );
+    return 2;
+  }
 
   try {
     const result = await chatComplete({
@@ -288,7 +295,7 @@ async function runPing(options: Options): Promise<number> {
       maxTokens: 16,
       ...(fetchImpl === undefined ? {} : { fetchImpl }),
       ...(options.baseUrl === null ? {} : { baseUrl: options.baseUrl }),
-      ...(options.model === null ? {} : { model: options.model }),
+      ...(pingModel === null ? {} : { model: pingModel }),
     });
     const suffix = mocked ? " (mocked)" : "";
     process.stdout.write(
@@ -398,9 +405,38 @@ async function runCommand(
       ? allTargets
       : allTargets.slice(0, options.maxFunctions);
   const { chat, mocked } = await makeChat(options);
+  const live = !mocked;
+  const explicit = options.model ?? explicitModel();
+  if (live && explicit === null) {
+    process.stderr.write(
+      'no model configured: pass --model <id> or set TESTGAP_MODEL (use "auto" to let the route choose)\n',
+    );
+    return 2;
+  }
+  if (live && explicit === "auto") {
+    // "auto" lets the route pick a model, so make one small test call first
+    // and stop with the HTTP status unless it answers 200.
+    try {
+      await chatComplete({
+        messages: [{ role: "user", content: "ping" }],
+        maxTokens: 16,
+        model: "auto",
+        ...(options.baseUrl === null ? {} : { baseUrl: options.baseUrl }),
+      });
+    } catch (error) {
+      const status = error instanceof LlmError ? error.status : null;
+      const message = error instanceof Error ? error.message : String(error);
+      process.stderr.write(
+        `model probe for "auto" failed: ${
+          status !== null ? `HTTP ${status}` : message
+        }\n`,
+      );
+      return 1;
+    }
+  }
   const generateOptions = {
     ...(chat === undefined ? {} : { chat }),
-    ...(options.model === null ? {} : { model: options.model }),
+    ...(explicit === null ? {} : { model: explicit }),
     ...(options.maxTokens === null ? {} : { maxTokens: options.maxTokens }),
   };
 
@@ -609,8 +645,7 @@ async function runCommand(
         failedBaseline,
         droppedTests,
         mocked,
-        models:
-          report.models.length > 0 ? report.models : [options.model ?? modelId()],
+        models: report.models,
         providerModels: report.models,
         truncated,
         usageByModel: report.models.length > 0 ? report.usageByModel : {},
@@ -656,9 +691,17 @@ async function runCommand(
       if (runLogTarget !== undefined && runLogTarget.length > 0) {
         appendFileSync(runLogTarget, `${runLogLine(data.runLog)}\n`);
       }
+      const liveFailure =
+        live && targets.length > 0 && report.generated.length === 0;
+      if (liveFailure) {
+        process.stderr.write(
+          "live run generated zero tests; treating the run as failed\n",
+        );
+      }
       return runReport.ok &&
         report.failures.length === 0 &&
-        failedBaseline === 0
+        failedBaseline === 0 &&
+        !liveFailure
         ? 0
         : 1;
   } finally {

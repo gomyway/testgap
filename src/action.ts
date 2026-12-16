@@ -322,9 +322,16 @@ export async function runAction(
     input(env, "github-token") ?? env["GITHUB_TOKEN"] ?? "";
   const apiUrl = env["GITHUB_API_URL"] ?? DEFAULT_API_URL;
   const apiKey = input(env, "fireworks-api-key") ?? "";
-  const model = input(env, "model");
+  const model = input(env, "model") ?? env["TESTGAP_MODEL"];
   const maxFunctions = input(env, "max-functions");
   const mock = input(env, "mock-responses") ?? env["TESTGAP_MOCK_RESPONSES"];
+  const live = mock === undefined;
+  if (live && model === undefined) {
+    log(
+      '::error::TestGap needs an explicit model for a live run: set the model input or TESTGAP_MODEL (use "auto" to let the route choose)',
+    );
+    return 1;
+  }
 
   // Fail closed: untrusted PR code and generated tests run only inside the
   // bubblewrap sandbox, including mocked PR runs. Without it nothing runs.
@@ -405,6 +412,17 @@ export async function runAction(
     const result = runCli(args, childEnv);
     if (result.status !== 0) {
       const detail = result.stderr.slice(-1_500);
+      if (live) {
+        // Strict live run: any model error (non-200 status, empty or
+        // unparsable answer) fails the run and posts no success comment.
+        log(
+          `::error::TestGap live run exited with status ${result.status ?? "unknown"}; no comment posted`,
+        );
+        if (detail.length > 0) {
+          log(`::error::${detail.replace(/\n/g, "%0A")}`);
+        }
+        return 1;
+      }
       log(
         `::warning::TestGap run exited with status ${result.status ?? "unknown"}; the pull request is not failed`,
       );
@@ -414,6 +432,10 @@ export async function runAction(
     }
 
     if (!existsSync(reportPath)) {
+      if (live) {
+        log("::error::TestGap live run produced no report; no comment posted");
+        return 1;
+      }
       log("::warning::TestGap produced no report; nothing to comment");
       return 0;
     }
@@ -422,8 +444,19 @@ export async function runAction(
     try {
       data = JSON.parse(readFileSync(reportPath, "utf8")) as ReportData;
     } catch {
+      if (live) {
+        log("::error::TestGap live report was not valid JSON; no comment posted");
+        return 1;
+      }
       log("::warning::TestGap report was not valid JSON");
       return 0;
+    }
+
+    if (live && data.summary.generated === 0) {
+      log(
+        "::error::TestGap live run generated zero tests; no comment posted",
+      );
+      return 1;
     }
 
     log(summaryLine(data.summary));

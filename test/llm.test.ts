@@ -254,3 +254,45 @@ describe("modelId", () => {
     expect(modelId()).toBe("accounts/fireworks/models/other");
   });
 });
+
+describe("chatComplete strict responses", () => {
+  it("reports HTTP 404 as an LlmError naming the status", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({ error: "Model not found" }, 404),
+    );
+
+    await expect(
+      chatComplete({ messages, fetchImpl: asFetch(fetchMock), sleep: async () => {} }),
+    ).rejects.toMatchObject({ status: 404 });
+    try {
+      await chatComplete({ messages, fetchImpl: asFetch(fetchMock), sleep: async () => {} });
+    } catch (error) {
+      expect((error as Error).message).toContain("HTTP 404");
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("treats an unparsable answer as a model error", async () => {
+    const fetchMock = vi.fn(
+      async () => new Response("not json at all", { status: 200 }),
+    );
+
+    await expect(
+      chatComplete({ messages, fetchImpl: asFetch(fetchMock), sleep: async () => {} }),
+    ).rejects.toMatchObject({ status: 200 });
+  });
+
+  it("treats an empty answer as a model error", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        model: RESPONSE_BODY.model,
+        choices: [{ message: { role: "assistant", content: "   " }, finish_reason: "stop" }],
+        usage: { prompt_tokens: 1, completion_tokens: 0, total_tokens: 1 },
+      }),
+    );
+
+    await expect(
+      chatComplete({ messages, fetchImpl: asFetch(fetchMock), sleep: async () => {} }),
+    ).rejects.toMatchObject({ status: 200 });
+  });
+});

@@ -398,9 +398,16 @@ async function runAction(env, deps = {}) {
   const token = input(env, "github-token") ?? env["GITHUB_TOKEN"] ?? "";
   const apiUrl = env["GITHUB_API_URL"] ?? DEFAULT_API_URL;
   const apiKey = input(env, "fireworks-api-key") ?? "";
-  const model = input(env, "model");
+  const model = input(env, "model") ?? env["TESTGAP_MODEL"];
   const maxFunctions = input(env, "max-functions");
   const mock = input(env, "mock-responses") ?? env["TESTGAP_MOCK_RESPONSES"];
+  const live = mock === void 0;
+  if (live && model === void 0) {
+    log(
+      '::error::TestGap needs an explicit model for a live run: set the model input or TESTGAP_MODEL (use "auto" to let the route choose)'
+    );
+    return 1;
+  }
   const ensureDeps = deps.ensureDeps ?? (() => installRuntimeDeps(log));
   if (!ensureDeps()) {
     log(
@@ -468,6 +475,15 @@ ${note}
     const result = runCli(args, childEnv);
     if (result.status !== 0) {
       const detail = result.stderr.slice(-1500);
+      if (live) {
+        log(
+          `::error::TestGap live run exited with status ${result.status ?? "unknown"}; no comment posted`
+        );
+        if (detail.length > 0) {
+          log(`::error::${detail.replace(/\n/g, "%0A")}`);
+        }
+        return 1;
+      }
       log(
         `::warning::TestGap run exited with status ${result.status ?? "unknown"}; the pull request is not failed`
       );
@@ -476,6 +492,10 @@ ${note}
       }
     }
     if (!existsSync3(reportPath)) {
+      if (live) {
+        log("::error::TestGap live run produced no report; no comment posted");
+        return 1;
+      }
       log("::warning::TestGap produced no report; nothing to comment");
       return 0;
     }
@@ -483,8 +503,18 @@ ${note}
     try {
       data = JSON.parse(readFileSync2(reportPath, "utf8"));
     } catch {
+      if (live) {
+        log("::error::TestGap live report was not valid JSON; no comment posted");
+        return 1;
+      }
       log("::warning::TestGap report was not valid JSON");
       return 0;
+    }
+    if (live && data.summary.generated === 0) {
+      log(
+        "::error::TestGap live run generated zero tests; no comment posted"
+      );
+      return 1;
     }
     log(summaryLine(data.summary));
     log(runLogLine(data.runLog));

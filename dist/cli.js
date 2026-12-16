@@ -331,6 +331,10 @@ function modelId() {
   const configured = process.env["TESTGAP_MODEL"];
   return configured !== void 0 && configured.length > 0 ? configured : DEFAULT_MODEL;
 }
+function explicitModel() {
+  const configured = process.env["TESTGAP_MODEL"];
+  return configured !== void 0 && configured.length > 0 ? configured : null;
+}
 var DEFAULT_MAX_TOKENS = 4096;
 function maxTokens() {
   const configured = Number(process.env["TESTGAP_MAX_TOKENS"]);
@@ -396,13 +400,27 @@ async function chatComplete(options) {
       body
     });
     if (response.ok) {
-      const data = await response.json();
+      let data;
+      try {
+        data = await response.json();
+      } catch {
+        throw new LlmError(
+          `model response was not valid JSON (HTTP ${response.status})`,
+          response.status
+        );
+      }
       const text = data.choices?.[0]?.message?.content ?? "";
       const finishReason = data.choices?.[0]?.finish_reason ?? null;
       if (finishReason === "length" && !lengthRetried) {
         lengthRetried = true;
         currentMaxTokens *= 2;
         continue;
+      }
+      if (text.trim().length === 0) {
+        throw new LlmError(
+          `model returned an empty answer (HTTP ${response.status})`,
+          response.status
+        );
       }
       return {
         text,
@@ -1859,13 +1877,20 @@ async function runPing(options) {
     mocked = true;
     fetchImpl = makeMockFetch(loadMockResponses(options.mock));
   }
+  const pingModel = options.model ?? explicitModel();
+  if (!mocked && pingModel === null) {
+    process.stderr.write(
+      'no model configured: pass --model <id> or set TESTGAP_MODEL (use "auto" to let the route choose)\n'
+    );
+    return 2;
+  }
   try {
     const result = await chatComplete({
       messages: [{ role: "user", content: "Reply with the single word: pong." }],
       maxTokens: 16,
       ...fetchImpl === void 0 ? {} : { fetchImpl },
       ...options.baseUrl === null ? {} : { baseUrl: options.baseUrl },
-      ...options.model === null ? {} : { model: options.model }
+      ...pingModel === null ? {} : { model: pingModel }
     });
     const suffix = mocked ? " (mocked)" : "";
     process.stdout.write(
@@ -1953,9 +1978,35 @@ async function runCommand(command, options, root, diffText) {
   const allTargets = usage.filter((entry2) => !entry2.tested).map((entry2) => entry2.function);
   const targets = options.maxFunctions === null ? allTargets : allTargets.slice(0, options.maxFunctions);
   const { chat, mocked } = await makeChat(options);
+  const live = !mocked;
+  const explicit = options.model ?? explicitModel();
+  if (live && explicit === null) {
+    process.stderr.write(
+      'no model configured: pass --model <id> or set TESTGAP_MODEL (use "auto" to let the route choose)\n'
+    );
+    return 2;
+  }
+  if (live && explicit === "auto") {
+    try {
+      await chatComplete({
+        messages: [{ role: "user", content: "ping" }],
+        maxTokens: 16,
+        model: "auto",
+        ...options.baseUrl === null ? {} : { baseUrl: options.baseUrl }
+      });
+    } catch (error) {
+      const status = error instanceof LlmError ? error.status : null;
+      const message = error instanceof Error ? error.message : String(error);
+      process.stderr.write(
+        `model probe for "auto" failed: ${status !== null ? `HTTP ${status}` : message}
+`
+      );
+      return 1;
+    }
+  }
   const generateOptions = {
     ...chat === void 0 ? {} : { chat },
-    ...options.model === null ? {} : { model: options.model },
+    ...explicit === null ? {} : { model: explicit },
     ...options.maxTokens === null ? {} : { maxTokens: options.maxTokens }
   };
   if (command === "generate") {
@@ -2149,7 +2200,7 @@ async function runCommand(command, options, root, diffText) {
         failedBaseline,
         droppedTests,
         mocked,
-        models: report.models.length > 0 ? report.models : [options.model ?? modelId()],
+        models: report.models,
         providerModels: report.models,
         truncated,
         usageByModel: report.models.length > 0 ? report.usageByModel : {},
@@ -2197,7 +2248,13 @@ async function runCommand(command, options, root, diffText) {
         appendFileSync(runLogTarget, `${runLogLine(data.runLog)}
 `);
       }
-      return runReport.ok && report.failures.length === 0 && failedBaseline === 0 ? 0 : 1;
+      const liveFailure = live && targets.length > 0 && report.generated.length === 0;
+      if (liveFailure) {
+        process.stderr.write(
+          "live run generated zero tests; treating the run as failed\n"
+        );
+      }
+      return runReport.ok && report.failures.length === 0 && failedBaseline === 0 && !liveFailure ? 0 : 1;
     } finally {
       removeWorkspace(workspace);
     }

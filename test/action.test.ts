@@ -581,3 +581,162 @@ describe("action environment", () => {
     expect(existsSync(join(workspace, "node_modules"))).toBe(false);
   });
 });
+
+describe("strict live runs", () => {
+  function liveReport(generated: number, models: readonly string[]): string {
+    return JSON.stringify(
+      buildReportData({
+        generated,
+        passOnHead: generated > 0 ? 1 : 0,
+        functionsMapped: 1,
+        verifiedTests: [],
+        dropped: 0,
+        failedBaseline: 0,
+        droppedTests: [],
+        mocked: false,
+        models,
+        providerModels: models,
+        truncated: 0,
+        usageByModel: {},
+        usage: { promptTokens: 10, completionTokens: 5, totalTokens: 15 },
+        durationMs: 50,
+        headResults: [],
+        mutantVerdicts: [],
+      }),
+    );
+  }
+
+  it(
+    "fails with the HTTP status and posts no comment when the model call answers 404",
+    async () => {
+      const directory = makeDirectory();
+      const env = makeEnv(directory, {
+        "INPUT_MOCK-RESPONSES": undefined,
+        "INPUT_MODEL": "auto",
+      });
+      const logs: string[] = [];
+      const { fetchImpl, calls } = fakeFetch([]);
+
+      const code = await runAction(env, {
+        ...baseDeps(),
+        fetchImpl,
+        log: (line) => logs.push(line),
+        runCli: () => ({
+          status: 1,
+          stderr: 'model probe for "auto" failed: HTTP 404',
+        }),
+      });
+
+      expect(code).toBe(1);
+      expect(calls).toEqual([]);
+      expect(logs.some((line) => line.includes("::error::") && line.includes("HTTP 404"))).toBe(true);
+    },
+    30_000,
+  );
+
+  it(
+    "fails and posts no comment when a live run generates zero tests",
+    async () => {
+      const directory = makeDirectory();
+      const env = makeEnv(directory, {
+        "INPUT_MOCK-RESPONSES": undefined,
+        "INPUT_MODEL": "accounts/fireworks/models/requested",
+      });
+      const logs: string[] = [];
+      const { fetchImpl, calls } = fakeFetch([]);
+      const argsSeen: string[][] = [];
+
+      const code = await runAction(env, {
+        ...baseDeps(),
+        fetchImpl,
+        log: (line) => logs.push(line),
+        runCli: (args) => {
+          argsSeen.push([...args]);
+          const out = args[args.indexOf("--out") + 1];
+          if (out !== undefined) {
+            writeFileSync(out, liveReport(0, []));
+          }
+          return { status: 0, stderr: "" };
+        },
+      });
+
+      expect(code).toBe(1);
+      expect(calls).toEqual([]);
+      expect(
+        logs.some((line) => line.includes("zero tests") && line.includes("::error::")),
+      ).toBe(true);
+      const args = argsSeen[0] ?? [];
+      expect(args[args.indexOf("--model") + 1]).toBe(
+        "accounts/fireworks/models/requested",
+      );
+    },
+    30_000,
+  );
+
+  it(
+    "refuses a live run with no explicit model",
+    async () => {
+      const directory = makeDirectory();
+      const env = makeEnv(directory, {
+        "INPUT_MOCK-RESPONSES": undefined,
+        "INPUT_MODEL": undefined,
+      });
+      delete env["TESTGAP_MODEL"];
+      const logs: string[] = [];
+      let ran = false;
+
+      const code = await runAction(env, {
+        ...baseDeps(),
+        fetchImpl: fakeFetch([]).fetchImpl,
+        log: (line) => logs.push(line),
+        runCli: () => {
+          ran = true;
+          return { status: 0, stderr: "" };
+        },
+      });
+
+      expect(code).toBe(1);
+      expect(ran).toBe(false);
+      expect(logs.some((line) => line.includes("explicit model"))).toBe(true);
+    },
+    30_000,
+  );
+
+  it(
+    "comments only the model id the provider returned, not the requested one",
+    async () => {
+      const directory = makeDirectory();
+      const env = makeEnv(directory, {
+        "INPUT_MOCK-RESPONSES": undefined,
+        "INPUT_MODEL": "auto",
+      });
+      const { fetchImpl, calls } = fakeFetch([]);
+
+      const code = await runAction(env, {
+        ...baseDeps(),
+        fetchImpl,
+        log: () => {},
+        runCli: (args) => {
+          const out = args[args.indexOf("--out") + 1];
+          if (out !== undefined) {
+            writeFileSync(
+              out,
+              liveReport(1, ["accounts/fireworks/models/provider-returned"]),
+            );
+          }
+          return { status: 0, stderr: "" };
+        },
+      });
+
+      expect(code).toBe(0);
+      const post = calls.find((entry) => entry.method === "POST");
+      const body = JSON.parse(post?.body ?? "{}") as { body?: string };
+      expect(body.body).toContain(
+        "model: `accounts/fireworks/models/provider-returned`",
+      );
+      expect(body.body).not.toContain("model: `auto`");
+      expect(body.body).not.toContain("(mocked)");
+    },
+    30_000,
+  );
+});
