@@ -237,7 +237,7 @@ that run was mocked (offline scripted responder, no model call).
 
 A **real live run** on the same input exists in
 [`examples/real-diffs/ky-pr-867/live/`](examples/real-diffs/ky-pr-867/live/README.md)
-(provider-reported model `glm-5p3`, 19245 tokens, 1 verified test), and the
+(provider-reported model `glm-5p3`, 20736 tokens, 1 verified test), and the
 demo page replays it from its recording
 [`web/recordings/pr-867.json`](web/recordings/pr-867.json) under the label
 LIVE.

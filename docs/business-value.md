@@ -39,13 +39,13 @@ run's `report.md`.
 | [is mocked run B](../examples/real-diffs/is-pr-217/) | mocked | 1 | 1 | 1 | 1 | 0 | 0 |
 | [ky generation-failure run](../examples/real-diffs/ky-pr-877/) | mocked | 1 | 0 | 0 | 0 | `null` | 0 |
 | [ky mocked run](../examples/real-diffs/ky-pr-867/) | mocked | 1 | 1 | 1 | 1 | 0 | 0 |
-| [ky live run](../examples/real-diffs/ky-pr-867/live/) | LIVE | 1 | 1 | 29 | 0 | 1 | 19245 |
+| [ky live run](../examples/real-diffs/ky-pr-867/live/) | LIVE | 1 | 1 | 23 | 0 | 1 | 20736 |
 | [is live run A](../examples/real-diffs/is-pr-207/live/) | LIVE | 3 | 3 | 17 | 1 | 1 | 50390 |
-| [is live run B](../examples/real-diffs/is-pr-217/live/) | LIVE | 1 | 1 | 11 | 0 | 1 | 17645 |
+| [is live run B](../examples/real-diffs/is-pr-217/live/) | LIVE | 1 | 1 | 16 | 0 | 1 | 19164 |
 | [ky generation-failure live run](../examples/real-diffs/ky-pr-877/live/) | LIVE (failed) | 1 | 0 | 0 | 0 | `null` | 14908 |
 
-Recorded wall times, each copied from its live run's `report.md`: `53084 ms`
-for the ky live run, `28902 ms` for is live run A, `31305 ms` for is live run
+Recorded wall times, each copied from its live run's `report.md`: `62591 ms`
+for the ky live run, `28902 ms` for is live run A, `49316 ms` for is live run
 B and `89639 ms` for the ky generation-failure live run. The mocked run-log
 lines store finish timestamps, not durations, so their wall time is marked
 "not recorded" rather than derived.
@@ -78,14 +78,14 @@ What these records establish:
 
 ## What they save (traced figures only)
 
-- **Measured wall time:** recorded durations are `53084 ms` (ky live run),
-  `28902 ms` (is live run A), `31305 ms` (is live run B) and `89639 ms` (ky
+- **Measured wall time:** recorded durations are `62591 ms` (ky live run),
+  `28902 ms` (is live run A), `49316 ms` (is live run B) and `89639 ms` (ky
   generation-failure live run), each from its live `report.md`. No mocked
   run's wall time is recorded.
 - **Work produced, per run:** the live runs recorded `functionsMapped` 3, 1
-  and 1 and `passingOnHead` 17, 11 and 29 across the three successful live
-  runs, with `mutationScore` 1 in each; the ky live run recorded 19245 tokens,
-  is live run A 50390 tokens, is live run B 17645 tokens and the ky
+  and 1 and `passingOnHead` 17, 16 and 23 across the three successful live
+  runs, with `mutationScore` 1 in each; the ky live run recorded 20736 tokens,
+  is live run A 50390 tokens, is live run B 19164 tokens and the ky
   generation-failure live run 14908 tokens. The mocked runs' recorded values
   are in the table above.
 - **Model cost:** no dollar figure is recorded in any of the files; the live

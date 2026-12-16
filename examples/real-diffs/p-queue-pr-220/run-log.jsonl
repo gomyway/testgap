@@ -1,0 +1,1 @@
+{"time":"2026-12-16T16:58:00.693Z","model":"glm-5p3","tokens":13880,"promptTokens":11284,"completionTokens":2596,"reasoningTokens":412,"functionsMapped":1,"testsGenerated":0,"passingOnHead":0,"mutationScore":null,"droppedTests":0,"truncated":0,"tests":[{"id":"source/index.ts#PQueue.add","repair_attempts":1,"repaired":false}],"repairAttempts":1,"repaired":0}
