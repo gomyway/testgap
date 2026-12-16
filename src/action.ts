@@ -122,7 +122,11 @@ function input(
   env: Record<string, string | undefined>,
   name: string,
 ): string | undefined {
-  const value = env[`INPUT_${name.toUpperCase()}`];
+  const upper = name.toUpperCase();
+  // GitHub passes inputs as INPUT_<NAME>; the composite wrapper sets the
+  // underscore spelling, while dashed names still work.
+  const value =
+    env[`INPUT_${upper}`] ?? env[`INPUT_${upper.replace(/-/g, "_")}`];
   return value !== undefined && value.length > 0 ? value : undefined;
 }
 

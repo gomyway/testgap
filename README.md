@@ -8,6 +8,20 @@ the pull request head and fail on a mutated copy.
 
 **Live demo:** [https://testgap-3u7.pages.dev](https://testgap-3u7.pages.dev)
 
+## Quickstart
+
+```sh
+# try the CLI from GitHub without installing anything
+npx --yes github:gomyway/testgap --help
+```
+
+```yaml
+- uses: gomyway/testgap@public-main
+  with:
+    fireworks-api-key: ${{ secrets.FIREWORKS_API_KEY }}
+    github-token: ${{ secrets.GITHUB_TOKEN }}
+```
+
 **The problem:** a pull request changes functions and merges without any test
 that would notice if that behaviour broke. Coverage says the lines ran;
 nothing says a test would fail if the function were wrong. TestGap closes that

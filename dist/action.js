@@ -272,7 +272,8 @@ function installRuntimeDeps(log) {
   return true;
 }
 function input(env, name) {
-  const value = env[`INPUT_${name.toUpperCase()}`];
+  const upper = name.toUpperCase();
+  const value = env[`INPUT_${upper}`] ?? env[`INPUT_${upper.replace(/-/g, "_")}`];
   return value !== void 0 && value.length > 0 ? value : void 0;
 }
 function fetchBase(workspace, sha, log) {

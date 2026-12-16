@@ -2,7 +2,7 @@ name: TestGap
 description: Generate and verify Vitest tests for the functions a pull request changed but left untested.
 inputs:
   fireworks-api-key:
-    description: Fireworks API key used to write tests.
+    description: Fireworks API key used to write tests. Pass it from a secret; it is never echoed.
     required: true
   model:
     description: Fireworks model id to use (open-weight model under accounts/fireworks/models/).
@@ -27,8 +27,20 @@ inputs:
     description: Testing only. Canned chat-completion JSON used instead of the network.
     required: false
 runs:
-  using: node20
-  main: dist/action.js
+  using: composite
+  steps:
+    - name: Run TestGap on the pull request diff
+      shell: bash
+      env:
+        INPUT_FIREWORKS_API_KEY: ${{ inputs.fireworks-api-key }}
+        INPUT_MODEL: ${{ inputs.model }}
+        INPUT_MAX_FUNCTIONS: ${{ inputs.max-functions }}
+        INPUT_GITHUB_TOKEN: ${{ inputs.github-token }}
+        INPUT_PR_NUMBER: ${{ inputs.pr-number }}
+        INPUT_BASE_SHA: ${{ inputs.base-sha }}
+        INPUT_HEAD_SHA: ${{ inputs.head-sha }}
+        INPUT_MOCK_RESPONSES: ${{ inputs.mock-responses }}
+      run: node "$GITHUB_ACTION_PATH/dist/action.js"
 branding:
   icon: check-circle
   color: purple

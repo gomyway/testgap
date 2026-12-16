@@ -465,6 +465,46 @@ describe("runAction", () => {
     30_000,
   );
 
+  it(
+    "accepts the underscore input names the composite wrapper sets",
+    async () => {
+      const directory = makeDirectory();
+      const env = makeEnv(directory, {
+        "INPUT_PR-NUMBER": undefined,
+        "INPUT_BASE-SHA": undefined,
+        "INPUT_HEAD-SHA": undefined,
+        "INPUT_PR_NUMBER": "42",
+        "INPUT_BASE_SHA": BASE_SHA,
+        "INPUT_HEAD_SHA": HEAD_SHA,
+        "INPUT_FIREWORKS_API_KEY": "key",
+        "INPUT_GITHUB_TOKEN": "token",
+      });
+      writeFileSync(env["GITHUB_EVENT_PATH"] ?? "", JSON.stringify({}));
+      const argsSeen: string[][] = [];
+      const { fetchImpl } = fakeFetch([]);
+
+      const code = await runAction(env, {
+        ...baseDeps(),
+        fetchImpl,
+        log: () => {},
+        runCli: (args) => {
+          argsSeen.push([...args]);
+          const out = args[args.indexOf("--out") + 1];
+          if (out !== undefined) {
+            writeFileSync(out, REPORT_JSON);
+          }
+          return { status: 0, stderr: "" };
+        },
+      });
+
+      expect(code).toBe(0);
+      const args = argsSeen[0] ?? [];
+      expect(args[args.indexOf("--base") + 1]).toBe(BASE_SHA);
+      expect(args[args.indexOf("--head") + 1]).toBe(HEAD_SHA);
+    },
+    30_000,
+  );
+
   it("rejects a dispatch pr-number that is not a positive integer", async () => {
     const directory = makeDirectory();
     const env = makeEnv(directory, {
