@@ -57,6 +57,13 @@ the pull request without persisting credentials and runs the trusted
 published action, which comments one sticky report on the pull request and
 writes the job summary.
 
+The demo repository (`gomyway/testgap-demo`) dispatches this action manually
+with a boolean `live` input: `false` (default) keeps its runs mock-backed —
+placeholder key, canned responses, comment labelled `(mocked)` — while `true`
+runs the real model, passing `secrets.FIREWORKS_API_KEY` only to the action
+step (never an environment block), leaving the model on auto and commenting
+the provider-reported model id.
+
 ### CLI
 
 The package is not on the npm registry. Install it from the GitHub
