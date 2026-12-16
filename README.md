@@ -156,23 +156,14 @@ and internal platform or product teams where every merge into the default
 branch is reviewed. What they buy is reviewer time and regression
 protection — tests that fail when behaviour breaks — not coverage numbers.
 
-**The cost of a missed test gap (estimate).** A changed function that ships
-with no test can break silently: nothing fails until the behaviour is
-exercised in production. As an order-of-magnitude estimate, assume:
-
-- one in twenty merged pull requests leaves a genuinely untested change
-  (replace with your own rate; `testgap analyze` prints it per diff);
-- one in five of those untested changes contains a bug a generated test
-  would have caught;
-- such a bug takes four engineer-hours to notice, reproduce, fix, review
-  and deploy.
-
-At a fully loaded engineer cost of $100 per hour, that is
-1/20 × 1/5 × 4 h × $100 ≈ **$4 of engineering time per merged pull
-request** — before customer-visible impact, data cleanup or downtime, which
-vary by product and can dominate the figure. All three inputs above are
-assumptions, not measurements; the arithmetic is only as good as the numbers
-you substitute.
+**The cost of a missed test gap.** A changed function that ships with no test
+can break silently: nothing fails until the behaviour is exercised in
+production, and the cost of that break is detection, reproduction, fix and
+deploy time — plus whatever the broken behaviour costs your users. This
+readme deliberately puts no number on that cost; the recorded runs TestGap
+kept on real public pull requests, and the figures traced to them, are on
+[the business-value page](docs/business-value.md), with a formula you fill in
+with your own rates.
 
 **Indicative pricing.** *(indicative, not final — nothing is being sold at
 these numbers today)*
