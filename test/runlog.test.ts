@@ -8,7 +8,7 @@ import {
 
 const BASE: RunLogSource = {
   models: ["accounts/fireworks/models/llama-v3p1-8b-instruct"],
-  usage: { promptTokens: 80, completionTokens: 40, totalTokens: 120 },
+  usage: { promptTokens: 80, completionTokens: 40, reasoningTokens: 15, totalTokens: 120 },
   summary: { generated: 2, passOnHead: 4, dropped: 1, mocked: false },
   mutantVerdicts: [
     { state: "KILLED" },
@@ -37,6 +37,7 @@ describe("buildRunLogEntry", () => {
     expect(entry.tokens).toBe(120);
     expect(entry.promptTokens).toBe(80);
     expect(entry.completionTokens).toBe(40);
+    expect(entry.reasoningTokens).toBe(15);
     expect(entry.functionsMapped).toBe(3);
     expect(entry.testsGenerated).toBe(2);
     expect(entry.passingOnHead).toBe(4);
@@ -67,7 +68,7 @@ describe("buildRunLogEntry", () => {
       {
         ...BASE,
         models: ["accounts/fireworks/models/provider-reported"],
-        usage: { promptTokens: 200, completionTokens: 121, totalTokens: 321 },
+        usage: { promptTokens: 200, completionTokens: 121, reasoningTokens: 60, totalTokens: 321 },
         summary: { generated: 0, passOnHead: 0, dropped: 1, mocked: false },
         mutantVerdicts: [],
         truncated: 1,
@@ -79,6 +80,7 @@ describe("buildRunLogEntry", () => {
     expect(entry.tokens).toBe(321);
     expect(entry.promptTokens).toBe(200);
     expect(entry.completionTokens).toBe(121);
+    expect(entry.reasoningTokens).toBe(60);
     expect(entry.testsGenerated).toBe(0);
     expect(entry.truncated).toBe(1);
   });

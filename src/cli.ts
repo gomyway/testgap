@@ -241,7 +241,7 @@ async function scriptedChat(path: string): Promise<GenerateChat> {
     return {
       text: respond(prompt),
       model: "scripted-mock",
-      usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
+      usage: { promptTokens: 0, completionTokens: 0, reasoningTokens: 0, totalTokens: 0 },
       ms: 0,
       finishReason: "stop",
     };

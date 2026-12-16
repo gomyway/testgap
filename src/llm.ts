@@ -23,6 +23,8 @@ export interface ChatMessage {
 export interface LlmUsage {
   readonly promptTokens: number;
   readonly completionTokens: number;
+  /** Reasoning tokens the provider broke out of the completion tokens. */
+  readonly reasoningTokens: number;
   readonly totalTokens: number;
 }
 
@@ -35,7 +37,8 @@ export interface LlmResult {
   readonly ms: number;
   /**
    * `finish_reason` from the response; `length` means the output was cut off
-   * at the token budget (the call already retried once with double budget).
+   * at the token budget (the call already retried once with the budget
+   * raised to the cap and low reasoning effort).
    */
   readonly finishReason: string | null;
 }
@@ -127,6 +130,9 @@ interface ChatCompletionResponse {
     readonly prompt_tokens?: number;
     readonly completion_tokens?: number;
     readonly total_tokens?: number;
+    readonly completion_tokens_details?: {
+      readonly reasoning_tokens?: number;
+    };
   };
 }
 
@@ -137,6 +143,8 @@ function readUsage(response: ChatCompletionResponse): LlmUsage {
   return {
     promptTokens,
     completionTokens,
+    reasoningTokens:
+      usage?.completion_tokens_details?.reasoning_tokens ?? 0,
     totalTokens: usage?.total_tokens ?? promptTokens + completionTokens,
   };
 }
@@ -177,6 +185,10 @@ export async function chatComplete(options: ChatOptions): Promise<LlmResult> {
       messages: options.messages,
       max_tokens: currentMaxTokens,
       temperature: options.temperature ?? 0,
+      // The cut-off retry sends the answer budget to the cap and asks the
+      // model to spend less of it on reasoning, so more of it is left for
+      // the test file itself.
+      ...(lengthRetried ? { reasoning_effort: "low" } : {}),
     });
     const response = await doFetch(url, {
       method: "POST",
@@ -204,13 +216,17 @@ export async function chatComplete(options: ChatOptions): Promise<LlmResult> {
         !lengthRetried &&
         options.allowEmptyText !== true
       ) {
-        // Output was cut off at the budget (reasoning tokens can consume part
-        // of it): retry once with a larger budget, capped.
-        const raised = Math.min(currentMaxTokens * 2, MAX_TOKENS_CAP);
+        // Output was cut off at the budget (reasoning tokens can consume
+        // part of it): retry once with the budget raised close to the cap
+        // and low reasoning effort, so a larger function fits.
+        const raised =
+          currentMaxTokens >= MAX_TOKENS_CAP
+            ? currentMaxTokens
+            : MAX_TOKENS_CAP;
         if (raised > currentMaxTokens) {
           lengthRetried = true;
           log(
-            `model answer cut off at the token budget (finish_reason: length); retrying once with max_tokens=${raised}`,
+            `model answer cut off at the token budget (finish_reason: length); retrying once with max_tokens=${currentMaxTokens} raised to ${raised} and low reasoning effort`,
           );
           currentMaxTokens = raised;
           continue;

@@ -269,7 +269,7 @@ describe("generateTests", () => {
         200,
         {
           model: "accounts/fireworks/models/provider-reported",
-          usage: { promptTokens: 900, completionTokens: 4096, totalTokens: 4996 },
+          usage: { promptTokens: 900, completionTokens: 4096, reasoningTokens: 3_500, totalTokens: 4996 },
         },
       );
     };
@@ -282,6 +282,7 @@ describe("generateTests", () => {
     expect(report.usage).toEqual({
       promptTokens: 900,
       completionTokens: 4096,
+      reasoningTokens: 3_500,
       totalTokens: 4996,
     });
   });

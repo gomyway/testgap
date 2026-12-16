@@ -67,6 +67,7 @@ describe("chatComplete", () => {
     expect(result.usage).toEqual({
       promptTokens: 18,
       completionTokens: 1,
+      reasoningTokens: 0,
       totalTokens: 19,
     });
     expect(result.ms).toBeGreaterThanOrEqual(0);
@@ -143,7 +144,7 @@ describe("chatComplete", () => {
     expect(delays).toEqual([250, 500]);
   });
 
-  it("retries once with double the budget when finish_reason is length", async () => {
+  it("retries once with the budget raised to the cap when finish_reason is length", async () => {
     const budgets: number[] = [];
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body ?? "{}")) as {
@@ -180,12 +181,12 @@ describe("chatComplete", () => {
       sleep: async () => {},
     });
 
-    expect(budgets).toEqual([1024, 2048]);
+    expect(budgets).toEqual([1024, 32_768]);
     expect(result.finishReason).toBe("stop");
     expect(result.text).toContain("vitest");
   });
 
-  it("returns finishReason length when the doubled budget is still truncated", async () => {
+  it("returns finishReason length when the capped budget is still truncated", async () => {
     const budgets: number[] = [];
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body ?? "{}")) as {
@@ -211,19 +212,23 @@ describe("chatComplete", () => {
       sleep: async () => {},
     });
 
-    expect(budgets).toEqual([1024, 2048]);
+    expect(budgets).toEqual([1024, 32_768]);
     expect(result.finishReason).toBe("length");
   });
 
-  it("logs the cut-off retry and caps the raised budget", async () => {
-    const budgets: number[] = [];
+  it("logs the cut-off retry with both budgets and sends low reasoning effort", async () => {
+    const bodies: {
+      max_tokens: number;
+      reasoning_effort?: string;
+    }[] = [];
     const logged: string[] = [];
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body ?? "{}")) as {
         max_tokens: number;
+        reasoning_effort?: string;
       };
-      budgets.push(body.max_tokens);
-      return budgets.length === 1
+      bodies.push(body);
+      return bodies.length === 1
         ? jsonResponse({
             model: RESPONSE_BODY.model,
             choices: [
@@ -240,17 +245,22 @@ describe("chatComplete", () => {
 
     const result = await chatComplete({
       messages,
-      maxTokens: 20_000,
+      maxTokens: 4_096,
       fetchImpl: asFetch(fetchMock),
       sleep: async () => {},
       log: (line) => logged.push(line),
     });
 
-    // 20 000 doubled would be 40 000; the cap keeps it at 32 768.
-    expect(budgets).toEqual([20_000, 32_768]);
+    // The retry raises the budget close to the cap and asks for low
+    // reasoning effort so more of the budget is left for the answer.
+    expect(bodies.map((body) => body.max_tokens)).toEqual([4_096, 32_768]);
+    expect(bodies[0]?.reasoning_effort).toBeUndefined();
+    expect(bodies[1]?.reasoning_effort).toBe("low");
     expect(logged).toHaveLength(1);
     expect(logged[0]).toContain("finish_reason: length");
-    expect(logged[0]).toContain("max_tokens=32768");
+    expect(logged[0]).toContain("max_tokens=4096");
+    expect(logged[0]).toContain("raised to 32768");
+    expect(logged[0]).toContain("low reasoning effort");
     expect(result.finishReason).toBe("stop");
   });
 
@@ -291,7 +301,12 @@ describe("chatComplete", () => {
         choices: [
           { message: { role: "assistant", content: "" }, finish_reason: "length" },
         ],
-        usage: { prompt_tokens: 5, completion_tokens: 2048, total_tokens: 2053 },
+        usage: {
+          prompt_tokens: 5,
+          completion_tokens: 2048,
+          completion_tokens_details: { reasoning_tokens: 1_800 },
+          total_tokens: 2053,
+        },
       }),
     );
 
@@ -312,6 +327,7 @@ describe("chatComplete", () => {
     expect((failure as LlmError).usage).toEqual({
       promptTokens: 5,
       completionTokens: 2048,
+      reasoningTokens: 1_800,
       totalTokens: 2053,
     });
     expect((failure as LlmError).model).toBe(RESPONSE_BODY.model);

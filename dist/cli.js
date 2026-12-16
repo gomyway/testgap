@@ -374,6 +374,7 @@ function readUsage(response) {
   return {
     promptTokens,
     completionTokens,
+    reasoningTokens: usage?.completion_tokens_details?.reasoning_tokens ?? 0,
     totalTokens: usage?.total_tokens ?? promptTokens + completionTokens
   };
 }
@@ -398,7 +399,11 @@ async function chatComplete(options) {
       model,
       messages: options.messages,
       max_tokens: currentMaxTokens,
-      temperature: options.temperature ?? 0
+      temperature: options.temperature ?? 0,
+      // The cut-off retry sends the answer budget to the cap and asks the
+      // model to spend less of it on reasoning, so more of it is left for
+      // the test file itself.
+      ...lengthRetried ? { reasoning_effort: "low" } : {}
     });
     const response = await doFetch(url, {
       method: "POST",
@@ -421,11 +426,11 @@ async function chatComplete(options) {
       const text = data.choices?.[0]?.message?.content ?? "";
       const finishReason = data.choices?.[0]?.finish_reason ?? null;
       if (finishReason === "length" && !lengthRetried && options.allowEmptyText !== true) {
-        const raised = Math.min(currentMaxTokens * 2, MAX_TOKENS_CAP);
+        const raised = currentMaxTokens >= MAX_TOKENS_CAP ? currentMaxTokens : MAX_TOKENS_CAP;
         if (raised > currentMaxTokens) {
           lengthRetried = true;
           log(
-            `model answer cut off at the token budget (finish_reason: length); retrying once with max_tokens=${raised}`
+            `model answer cut off at the token budget (finish_reason: length); retrying once with max_tokens=${currentMaxTokens} raised to ${raised} and low reasoning effort`
           );
           currentMaxTokens = raised;
           continue;
@@ -908,12 +913,14 @@ function readSampleTest(root, override) {
 var EMPTY_USAGE = {
   promptTokens: 0,
   completionTokens: 0,
+  reasoningTokens: 0,
   totalTokens: 0
 };
 function addUsage(left, right) {
   return {
     promptTokens: left.promptTokens + right.promptTokens,
     completionTokens: left.completionTokens + right.completionTokens,
+    reasoningTokens: left.reasoningTokens + right.reasoningTokens,
     totalTokens: left.totalTokens + right.totalTokens
   };
 }
@@ -1139,6 +1146,7 @@ function buildRunLogEntry(source, functionsMapped) {
     tokens: source.usage.totalTokens,
     promptTokens: source.usage.promptTokens,
     completionTokens: source.usage.completionTokens,
+    reasoningTokens: source.usage.reasoningTokens,
     functionsMapped,
     testsGenerated: source.summary.generated,
     passingOnHead: source.summary.passOnHead,
@@ -1992,7 +2000,7 @@ async function scriptedChat(path) {
     return {
       text: respond(prompt),
       model: "scripted-mock",
-      usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
+      usage: { promptTokens: 0, completionTokens: 0, reasoningTokens: 0, totalTokens: 0 },
       ms: 0,
       finishReason: "stop"
     };

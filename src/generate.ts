@@ -477,6 +477,7 @@ function readSampleTest(root: string, override: string | null): string | null {
 const EMPTY_USAGE: LlmUsage = {
   promptTokens: 0,
   completionTokens: 0,
+  reasoningTokens: 0,
   totalTokens: 0,
 };
 
@@ -484,6 +485,7 @@ function addUsage(left: LlmUsage, right: LlmUsage): LlmUsage {
   return {
     promptTokens: left.promptTokens + right.promptTokens,
     completionTokens: left.completionTokens + right.completionTokens,
+    reasoningTokens: left.reasoningTokens + right.reasoningTokens,
     totalTokens: left.totalTokens + right.totalTokens,
   };
 }
