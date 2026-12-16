@@ -8,17 +8,16 @@ responder.
 
 - Source link: https://github.com/sindresorhus/ky/pull/867
 - Merged commit: `06375efbacfc1bdc96f7a4de7560684b765e1274`
-- Ran from TestGap commit: `8b198d499ea6bdfdbc7eea630d0388682ddc6b3b` (W26 tip)
-- Date: 2026-12-15 (run-log time `2026-12-15T19:55:28.608Z`)
-- Provider-reported model: `glm-5p3` (as `run-log.jsonl` records it; the
-  report footer also lists `deepseek-v4p1-flash-1214-ultrafast` from a second
-  call)
-- Tokens: `19245` (as `run-log.jsonl` records them)
+- Date: 2026-12-16 (run-log time `2026-12-16T15:46:01.868Z`), with the
+  type-error repair pass
+- Provider-reported model: `glm-5p3` (as `run-log.jsonl` records it)
+- Tokens: `20736` (as `run-log.jsonl` records them)
 
 ## Run result (LIVE)
 
 - changed functions mapped: 1 (`source/utils/merge.ts#deepMerge`)
-- tests generated: 1 (`deepMerge.testgap.test.ts`), passing on head: 29
+- tests generated: 1 (`deepMerge.testgap.test.ts`), passing on head: 23
+- repair pass: 1 repair attempt, 1 repaired
 - mutation check: 1 mutant evaluated (`flip true to false` at
   `source/utils/merge.ts:324`), killed
 - verified: 1, dropped: 0, truncated: 0

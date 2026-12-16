@@ -1,1 +1,1 @@
-{"time":"2026-12-15T19:55:28.608Z","model":"glm-5p3","tokens":19245,"functionsMapped":1,"testsGenerated":1,"passingOnHead":29,"mutationScore":1,"droppedTests":0,"truncated":0}
+{"time":"2026-12-16T15:46:01.868Z","model":"glm-5p3","tokens":20736,"promptTokens":16221,"completionTokens":4515,"reasoningTokens":94,"functionsMapped":1,"testsGenerated":1,"passingOnHead":23,"mutationScore":1,"droppedTests":0,"truncated":0,"tests":[{"id":"source/utils/merge.ts#deepMerge","repair_attempts":1,"repaired":true}],"repairAttempts":1,"repaired":1}

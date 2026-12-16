@@ -8,14 +8,16 @@ responder.
 
 - Source link: https://github.com/sindresorhus/is/pull/217
 - Merged commit: `e7c84fcb797ea9857fa56750688440bf3f347589`
-- Date: 2026-12-16 (run-log time `2026-12-16T09:20:35.068Z`)
+- Date: 2026-12-16 (run-log time `2026-12-16T15:47:20.587Z`), with the
+  type-error repair pass
 - Provider-reported model: `deepseek-v4p1-flash-1214-ultrafast`
-- Tokens: `17645` (as `run-log.jsonl` records them)
+- Tokens: `19164` (as `run-log.jsonl` records them)
 
 ## Run result (LIVE)
 
 - changed functions mapped: 1
-- tests generated: 1, passing on head: 11, verified by mutation: 1, dropped: 0
+- tests generated: 1, passing on head: 16, verified by mutation: 1, dropped: 0
+- repair pass: 0 repair attempts
 - mutation score: 1, truncated: 0
 
 ## Files
