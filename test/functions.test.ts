@@ -64,15 +64,45 @@ describe("extractFunctions", () => {
       "src/sample.ts#plain",
       "src/sample.ts#arrow",
       "src/sample.ts#Counter.increment",
+      "src/sample.ts#notExported",
     ]);
     expect(functions.map((func) => func.kind)).toEqual([
       "function",
       "arrow",
       "method",
+      "arrow",
     ]);
   });
 
-  it("does not report non-exported declarations", () => {
+  it("maps generic, async and unexported arrow consts", () => {
+    const source = [
+      "export const exportedGeneric = <T>(...sources: Array<Partial<T> | undefined>): T => {",
+      "  return sources[0] as T;",
+      "};",
+      "",
+      "const deepMergeInternal = <T>(isRoot: boolean, ...sources: Array<Partial<T> | undefined>): T => {",
+      "  return sources[0] as T;",
+      "};",
+      "",
+      "const load = async (id: string): Promise<string> => {",
+      "  return id;",
+      "};",
+      "",
+      "function hidden(): void {}",
+      "",
+    ].join("\n");
+
+    const functions = extractFunctions("src/merge.ts", source);
+
+    expect(functions.map((func) => func.id)).toEqual([
+      "src/merge.ts#exportedGeneric",
+      "src/merge.ts#deepMergeInternal",
+      "src/merge.ts#load",
+    ]);
+    expect(functions.every((func) => func.kind === "arrow")).toBe(true);
+  });
+
+  it("does not report non-exported function declarations", () => {
     const source = "function hidden(): void {}\n";
 
     expect(extractFunctions("src/sample.ts", source)).toEqual([]);

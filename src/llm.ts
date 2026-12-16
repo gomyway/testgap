@@ -177,6 +177,7 @@ export async function chatComplete(options: ChatOptions): Promise<LlmResult> {
 
   let currentMaxTokens = options.maxTokens ?? 256;
   let lengthRetried = false;
+  let fetchRetried = false;
 
   const started = Date.now();
   for (let attempt = 0; ; attempt += 1) {
@@ -190,14 +191,43 @@ export async function chatComplete(options: ChatOptions): Promise<LlmResult> {
       // the test file itself.
       ...(lengthRetried ? { reasoning_effort: "low" } : {}),
     });
-    const response = await doFetch(url, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${apiKey}`,
-      },
-      body,
-    });
+    let response: Response;
+    try {
+      response = await doFetch(url, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${apiKey}`,
+        },
+        body,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const cause = (error as { cause?: { code?: string } }).cause?.code;
+      const transient =
+        /fetch failed/i.test(message) ||
+        (typeof cause === "string" &&
+          [
+            "ECONNRESET",
+            "ECONNREFUSED",
+            "ETIMEDOUT",
+            "EAI_AGAIN",
+            "ENOTFOUND",
+            "UND_ERR_SOCKET",
+            "UND_ERR_CONNECT_TIMEOUT",
+          ].includes(cause));
+      if (transient && !fetchRetried) {
+        // A transient transport failure gets one retry with backoff, at most
+        // two attempts in all; the failed attempt has no usage to count.
+        fetchRetried = true;
+        log(
+          `generation request failed with a transient fetch error (${message}); retrying once with backoff`,
+        );
+        await sleep(backoffMs(0));
+        continue;
+      }
+      throw new LlmError(`generation request failed: ${message}`, null);
+    }
 
     if (response.ok) {
       let data: ChatCompletionResponse;

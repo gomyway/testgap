@@ -489,3 +489,50 @@ describe("LLM error causes", () => {
     expect(message).toContain("HTTP 200");
   });
 });
+
+describe("transient fetch failures", () => {
+  it("retries once with backoff on fetch failed and counts usage once", async () => {
+    let calls = 0;
+    const delays: number[] = [];
+    const fetchMock = vi.fn(async () => {
+      calls += 1;
+      if (calls === 1) {
+        throw new TypeError("fetch failed");
+      }
+      return jsonResponse(RESPONSE_BODY);
+    });
+
+    const result = await chatComplete({
+      messages,
+      model: "auto",
+      fetchImpl: asFetch(fetchMock),
+      sleep: async (ms) => {
+        delays.push(ms);
+      },
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(delays).toEqual([250]);
+    expect(result.usage).toMatchObject({
+      promptTokens: 18,
+      completionTokens: 1,
+      totalTokens: 19,
+    });
+  });
+
+  it("fails with a clear error after two fetch failures", async () => {
+    const fetchMock = vi.fn(async () => {
+      throw new TypeError("fetch failed");
+    });
+
+    await expect(
+      chatComplete({
+        messages,
+        model: "auto",
+        fetchImpl: asFetch(fetchMock),
+        sleep: async () => {},
+      }),
+    ).rejects.toThrow(/generation request failed: fetch failed/);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});

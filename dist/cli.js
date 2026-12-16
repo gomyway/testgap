@@ -229,9 +229,6 @@ function collectFromStatement(file, sourceFile, statement, out) {
     return;
   }
   if (ts.isVariableStatement(statement)) {
-    if (!hasExportModifier(statement)) {
-      return;
-    }
     for (const declaration of statement.declarationList.declarations) {
       const initializer = declaration.initializer;
       if (initializer !== void 0 && (ts.isArrowFunction(initializer) || ts.isFunctionExpression(initializer)) && ts.isIdentifier(declaration.name)) {
@@ -393,6 +390,7 @@ async function chatComplete(options) {
 `));
   let currentMaxTokens = options.maxTokens ?? 256;
   let lengthRetried = false;
+  let fetchRetried = false;
   const started = Date.now();
   for (let attempt = 0; ; attempt += 1) {
     const body = JSON.stringify({
@@ -405,14 +403,38 @@ async function chatComplete(options) {
       // the test file itself.
       ...lengthRetried ? { reasoning_effort: "low" } : {}
     });
-    const response = await doFetch(url, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${apiKey}`
-      },
-      body
-    });
+    let response;
+    try {
+      response = await doFetch(url, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${apiKey}`
+        },
+        body
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const cause = error.cause?.code;
+      const transient = /fetch failed/i.test(message) || typeof cause === "string" && [
+        "ECONNRESET",
+        "ECONNREFUSED",
+        "ETIMEDOUT",
+        "EAI_AGAIN",
+        "ENOTFOUND",
+        "UND_ERR_SOCKET",
+        "UND_ERR_CONNECT_TIMEOUT"
+      ].includes(cause);
+      if (transient && !fetchRetried) {
+        fetchRetried = true;
+        log(
+          `generation request failed with a transient fetch error (${message}); retrying once with backoff`
+        );
+        await sleep(backoffMs(0));
+        continue;
+      }
+      throw new LlmError(`generation request failed: ${message}`, null);
+    }
     if (response.ok) {
       let data;
       try {

@@ -1,15 +1,17 @@
 /**
- * Maps changed line ranges onto the exported functions they touch.
+ * Maps changed line ranges onto the functions they touch.
  *
  * Uses the TypeScript compiler API so the mapping follows real syntax rather
  * than regular expressions. Recognised declarations:
  *
  * - `export function name(...)`            -> kind "function"
- * - `export const name = (...) => ...`     -> kind "arrow"
+ * - `const name = (...) => ...`            -> kind "arrow" (exported or not,
+ *   including generic and async arrow consts)
  * - `export class C { name(...) {} }`      -> kind "method"
  *
- * Only exported declarations are reported: a test can only exercise what its
- * module exposes, so non-exported helpers are not candidate gaps.
+ * Exported function declarations and class methods are reported; arrow consts
+ * are reported whether exported or not, because real code often keeps the
+ * changed implementation in an unexported const.
  */
 
 import { readFileSync } from "node:fs";
@@ -116,9 +118,9 @@ function collectFromStatement(
   }
 
   if (ts.isVariableStatement(statement)) {
-    if (!hasExportModifier(statement)) {
-      return;
-    }
+    // Arrow-function consts are mapped whether exported or not: real code
+    // often keeps the changed implementation in an unexported const such as
+    // `const deepMergeInternal = <T>(...) => ...`.
     for (const declaration of statement.declarationList.declarations) {
       const initializer = declaration.initializer;
       if (
