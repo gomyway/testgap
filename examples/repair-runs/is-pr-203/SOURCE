@@ -1,0 +1,9 @@
+repo: sindresorhus/is
+pr: 203
+title: Add `.validDate()`
+url: https://github.com/sindresorhus/is/pull/203
+license: MIT
+base: 0e687a23a888bcfa93876b9f9b9e7f5713386542
+head: e9418fe1b9800da960c263ba32ab8549fe6b835b
+merged: squash merge commit = head; base = its single parent
+changed_exported_function: isValidDate / is.validDate / assert.validDate (source/index.ts +15)
