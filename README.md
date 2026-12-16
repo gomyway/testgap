@@ -10,7 +10,7 @@ the pull request head and fail on a mutated copy.
 
 ## Who it is for
 
-TestGap is for developers and reviewers who merge pull requests and want to know which changed functions lack tests; see [`docs/business-value.md`](docs/business-value.md) for who adopts it and what they save.
+TestGap is for developers and reviewers who merge pull requests and want to know which changed functions lack tests; see [`docs/business-value.md`](docs/business-value.md) for who adopts it and what they save, and [`docs/adopt.md`](docs/adopt.md) for how a team adopts TestGap in a repository.
 
 ## Quickstart
 
