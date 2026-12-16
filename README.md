@@ -186,7 +186,7 @@ and the demo page's recordings carry theirs.
 
 Live demo: [https://testgap-3u7.pages.dev](https://testgap-3u7.pages.dev)
 
-Deployed 2026-12-16 — https://testgap-3u7.pages.dev
+Deployed: 2026-12-16 — [https://testgap-3u7.pages.dev](https://testgap-3u7.pages.dev)
 
 By default the page replays the canonical LIVE run (ky PR 867) under its
 recorded-run banner; the demo PR 1–3 recordings stay available and labelled
