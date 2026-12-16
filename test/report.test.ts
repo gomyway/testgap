@@ -18,6 +18,7 @@ const FACTS: ReportFacts = {
   models: ["accounts/fireworks/models/fixture-reported"],
   providerModels: ["accounts/fireworks/models/fixture-reported"],
   truncated: 0,
+      testRepairs: [],
   usageByModel: {
     "accounts/fireworks/models/fixture-reported": {
       promptTokens: 800,
@@ -212,6 +213,7 @@ describe("buildReportData cost", () => {
       models: ["accounts/fireworks/models/llama-v3p1-8b-instruct"],
       providerModels: ["accounts/fireworks/models/llama-v3p1-8b-instruct"],
       truncated: 0,
+      testRepairs: [],
       usageByModel: {
         "accounts/fireworks/models/llama-v3p1-8b-instruct": {
           promptTokens: 500_000,
@@ -247,6 +249,7 @@ describe("buildReportData cost", () => {
         "accounts/fireworks/models/unpriced",
       ],
       truncated: 0,
+      testRepairs: [],
       usageByModel: {
         "accounts/fireworks/models/llama-v3p1-8b-instruct": {
           promptTokens: 10,

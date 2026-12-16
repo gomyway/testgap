@@ -6,7 +6,7 @@
  * block per verified test (its source and the mutants it caught, each with a
  * source `file:line`), the dropped tests with reasons, and a footer with the
  * model(s) the provider actually returned, token usage (including repair
- * attempts), the estimated cost, duration and version.
+ * attempts), the repair counts, the estimated cost, duration and version.
  *
  * Counts match the command line: a test that failed on the unchanged head is a
  * failed baseline, not a drop, and a drop is a test that passed on head but
@@ -18,7 +18,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { LlmUsage } from "./llm.js";
 import { estimateCost, PRICE_LABEL } from "./pricing.js";
-import type { RunLogEntry } from "./runlog.js";
+import type { RunLogEntry, RunLogTest } from "./runlog.js";
 import { buildRunLogEntry } from "./runlog.js";
 
 /** Value inside the HTML comment marker on the first line. */
@@ -33,6 +33,10 @@ export interface ReportSummary {
   readonly verified: number;
   readonly dropped: number;
   readonly failedBaseline: number;
+  /** Tests for which the type-error repair pass ran. */
+  readonly repairAttempts: number;
+  /** Tests whose repaired version passed the TypeScript check. */
+  readonly repaired: number;
   readonly mocked: boolean;
 }
 
@@ -115,6 +119,8 @@ export interface ReportFacts {
   readonly truncated: number;
   /** Token usage per model actually reported by the provider. */
   readonly usageByModel: Readonly<Record<string, LlmUsage>>;
+  /** Per-test repair outcomes from generation, one entry per attempted test. */
+  readonly testRepairs: readonly RunLogTest[];
   readonly usage: LlmUsage;
   readonly durationMs: number;
   readonly headResults: readonly HeadResult[];
@@ -155,6 +161,11 @@ function totalCost(
 
 /** Fills in the cost estimate and version for a report. */
 export function buildReportData(facts: ReportFacts): ReportData {
+  const repairAttempts = facts.testRepairs.reduce(
+    (sum, test) => sum + test.repair_attempts,
+    0,
+  );
+  const repaired = facts.testRepairs.filter((test) => test.repaired).length;
   return {
     summary: {
       generated: facts.generated,
@@ -162,6 +173,8 @@ export function buildReportData(facts: ReportFacts): ReportData {
       verified: facts.verifiedTests.length,
       dropped: facts.dropped,
       failedBaseline: facts.failedBaseline,
+      repairAttempts,
+      repaired,
       mocked: facts.mocked,
     },
     verifiedTests: facts.verifiedTests,
@@ -186,6 +199,7 @@ export function buildReportData(facts: ReportFacts): ReportData {
         },
         mutantVerdicts: facts.mutantVerdicts,
         truncated: facts.truncated,
+        testRepairs: facts.testRepairs,
       },
       facts.functionsMapped,
     ),
@@ -202,6 +216,10 @@ export function summaryLine(summary: ReportSummary): string {
   ];
   if (summary.failedBaseline > 0) {
     parts.push(`${summary.failedBaseline} failed baseline`);
+  }
+  if (summary.repairAttempts > 0) {
+    parts.push(`${summary.repairAttempts} repair attempted`);
+    parts.push(`${summary.repaired} repaired`);
   }
   const line = parts.join(", ");
   return summary.mocked ? `${line} (mocked)` : line;
@@ -277,6 +295,10 @@ export function renderMarkdown(data: ReportData): string {
       : "none";
   lines.push(`- Model reported by the provider: ${models}`);
   lines.push(`- tokens: ${data.usage.totalTokens}`);
+  if (data.summary.repairAttempts > 0) {
+    lines.push(`- repair attempts: ${data.summary.repairAttempts}`);
+    lines.push(`- repaired: ${data.summary.repaired}`);
+  }
   lines.push(costLine(data));
   lines.push(`- duration: ${data.durationMs} ms`);
   lines.push(`- version: ${data.version}`);

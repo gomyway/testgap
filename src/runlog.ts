@@ -5,12 +5,23 @@
  * `mocked` when no response did), the prompt, completion, reasoning and total
  * tokens they used — including cut-off answers and failed attempts — how many functions the
  * diff mapped, how many tests were generated, how many passed on the head
- * tree, the mutation score and how many tests were dropped.
+ * tree, the mutation score and how many tests were dropped, plus per-test
+ * `repair_attempts` and `repaired` records with their totals.
  */
 
 /** One mutant and whether a kept test caught it. */
 interface VerdictLike {
   readonly state: string;
+}
+
+/** One per-test repair outcome, as recorded in the run log. */
+export interface RunLogTest {
+  /** Function id of the generated test. */
+  readonly id: string;
+  /** 1 when the type-error repair pass ran for this test, else 0. */
+  readonly repair_attempts: number;
+  /** True when the repaired test passed the TypeScript check. */
+  readonly repaired: boolean;
 }
 
 /** What a run produces, structurally (kept free of module cycles). */
@@ -32,6 +43,8 @@ export interface RunLogSource {
   readonly mutantVerdicts: readonly VerdictLike[];
   /** Functions whose generation failed because the output was truncated. */
   readonly truncated: number;
+  /** Per-test repair outcomes, one entry per generated-test attempt. */
+  readonly testRepairs: readonly RunLogTest[];
 }
 
 /** The per-run record. */
@@ -58,6 +71,12 @@ export interface RunLogEntry {
   readonly mutationScore: number | null;
   readonly droppedTests: number;
   readonly truncated: number;
+  /** Per-test repair records: `repair_attempts` (0 or 1) and `repaired`. */
+  readonly tests: readonly RunLogTest[];
+  /** Tests for which the type-error repair pass ran. */
+  readonly repairAttempts: number;
+  /** Tests whose repaired version passed the TypeScript check. */
+  readonly repaired: number;
 }
 
 /** Killed mutants over all evaluated mutants, or null when none ran. */
@@ -80,6 +99,11 @@ export function buildRunLogEntry(
   // when a mocked run produced no response at all.
   const model =
     source.models[0] ?? (source.summary.mocked ? "mocked" : null);
+  const tests = source.testRepairs.map((test) => ({
+    id: test.id,
+    repair_attempts: test.repair_attempts,
+    repaired: test.repaired,
+  }));
   return {
     time: new Date().toISOString(),
     model,
@@ -93,6 +117,9 @@ export function buildRunLogEntry(
     mutationScore: mutationScore(source.mutantVerdicts),
     droppedTests: source.summary.dropped,
     truncated: source.truncated,
+    tests,
+    repairAttempts: tests.reduce((sum, test) => sum + test.repair_attempts, 0),
+    repaired: tests.filter((test) => test.repaired).length,
   };
 }
 

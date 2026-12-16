@@ -40,6 +40,7 @@ const REPORT_JSON = JSON.stringify(
     models: ["accounts/fireworks/models/fixture-reported"],
     providerModels: ["accounts/fireworks/models/fixture-reported"],
     truncated: 0,
+    testRepairs: [],
     usageByModel: {
       "accounts/fireworks/models/fixture-reported": {
         promptTokens: 10,
@@ -597,6 +598,7 @@ describe("strict live runs", () => {
         models,
         providerModels: models,
         truncated: 0,
+        testRepairs: [],
         usageByModel: {},
         usage: { promptTokens: 10, completionTokens: 5, totalTokens: 15 },
         durationMs: 50,

@@ -652,6 +652,7 @@ async function runCommand(
         providerModels: report.models,
         truncated,
         usageByModel: report.models.length > 0 ? report.usageByModel : {},
+        testRepairs: report.testRepairs,
         usage: report.usage,
         durationMs: Date.now() - runStarted,
         headResults: runReport.results.map((test) => ({
@@ -666,12 +667,21 @@ async function runCommand(
       if (options.format === null) {
         const suffix = mocked ? " (mocked)" : "";
         const headSummary = `${report.generated.length} generated, ${runReport.passed} pass on head`;
+        const repairAttempts = report.testRepairs.reduce(
+          (count, test) => count + test.repair_attempts,
+          0,
+        );
+        const repaired = report.testRepairs.filter((test) => test.repaired).length;
+        const repairSummary =
+          repairAttempts > 0
+            ? `, ${repairAttempts} repair attempted, ${repaired} repaired`
+            : "";
         const baselineSummary =
           failedBaseline > 0 ? `, ${failedBaseline} failed baseline` : "";
         process.stdout.write(
           options.noMutate
-            ? `${headSummary}${suffix}\n`
-            : `${headSummary}, ${verified} verified, ${dropped} dropped${baselineSummary}${suffix}\n`,
+            ? `${headSummary}${repairSummary}${suffix}\n`
+            : `${headSummary}, ${verified} verified, ${dropped} dropped${repairSummary}${baselineSummary}${suffix}\n`,
         );
         if (runReport.collectionErrors.length > 0) {
           process.stdout.write(

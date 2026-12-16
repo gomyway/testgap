@@ -156,6 +156,67 @@ describe("cli entry", () => {
   );
 });
 
+describe("cli run repair", () => {
+  it(
+    "repairs a type error once in mock mode with a canned repair",
+    async () => {
+      delete process.env["FIREWORKS_API_KEY"];
+      const broken = [
+        'import { expect, it } from "vitest";',
+        'import { add } from "../src/math.js";',
+        "",
+        'it("adds", () => {',
+        "  const wrong: string = add(1, 2);",
+        '  expect(wrong).toBe("3");',
+        "});",
+        "",
+      ].join("\n");
+      const fixed = [
+        'import { expect, it } from "vitest";',
+        'import { add } from "../src/math.js";',
+        "",
+        'it("adds", () => {',
+        "  expect(add(1, 2)).toBe(3);",
+        "});",
+        "",
+      ].join("\n");
+      const { root, diffPath, mockPath } = makeProject(broken);
+      writeFileSync(
+        mockPath,
+        JSON.stringify({
+          responses: [chatResponse(broken), chatResponse(fixed)],
+        }),
+      );
+
+      const code = await main([
+        "run",
+        "--diff",
+        diffPath,
+        "--root",
+        root,
+        "--mock",
+        mockPath,
+      ]);
+
+      expect(code).toBe(0);
+      expect(stdout()).toContain("1 repair attempted, 1 repaired");
+      expect(stdout()).toContain("1 verified");
+      const logLine = stdout()
+        .split("\n")
+        .find((line) => line.startsWith("{"));
+      expect(logLine).toBeDefined();
+      expect(JSON.parse(logLine ?? "{}")).toMatchObject({
+        repairAttempts: 1,
+        repaired: 1,
+        tests: [
+          { id: "src/math.ts#add", repair_attempts: 1, repaired: true },
+        ],
+      });
+    },
+    120_000,
+  );
+});
+
 describe("cli run", () => {
   it(
     "leaves the analysed tree byte-for-byte unchanged",

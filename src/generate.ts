@@ -6,8 +6,10 @@
  * (so generated tests stop failing on imported types), one existing test as a
  * style sample and the import specifier the generated file must use. The model output is stripped of
  * markdown fences, written under `.testgap/` and type-checked with
- * `tsc --noEmit`; one repair retry feeds the compiler errors back to the
- * model. Files that still fail are removed and reported.
+ * `tsc --noEmit`; one repair pass feeds the compiler errors and the
+ * declarations of the types they name back to the same model. Files that
+ * still fail are removed and reported. Every test records whether the repair
+ * pass ran and whether the repaired version type-checked.
  */
 
 import {
@@ -22,6 +24,7 @@ import * as ts from "typescript";
 import type { ChangedFunction } from "./functions.js";
 import type { ChatMessage, ChatOptions, LlmResult, LlmUsage } from "./llm.js";
 import { chatComplete, LlmError } from "./llm.js";
+import type { RunLogTest } from "./runlog.js";
 import { maxTokens } from "./config.js";
 import { findTestFiles } from "./untested.js";
 
@@ -44,6 +47,10 @@ export interface GeneratedTest {
   /** Path of the written file, relative to the analysed root. */
   readonly path: string;
   readonly attempts: number;
+  /** 1 when the type-error repair pass produced this file, else 0. */
+  readonly repairAttempts: number;
+  /** True when the repaired test passed the TypeScript check. */
+  readonly repaired: boolean;
 }
 
 /** Why generation did not produce a test for a function. */
@@ -66,6 +73,8 @@ export interface GenerateReport {
   readonly usage: LlmUsage;
   /** Token usage per reported model. */
   readonly usageByModel: Readonly<Record<string, LlmUsage>>;
+  /** Per-test repair outcomes, one entry per attempted test. */
+  readonly testRepairs: readonly RunLogTest[];
   readonly durationMs: number;
 }
 
@@ -170,17 +179,21 @@ function resolveImportedFile(
   }
   const base = join(root, dirname(fromFile), specifier);
   const candidates: string[] = [];
-  const mapped = JS_IMPORT_SOURCE[extname(specifier)];
+  const specifierExtension = extname(specifier);
+  const mapped = JS_IMPORT_SOURCE[specifierExtension];
   if (mapped !== undefined) {
-    const stem = base.slice(0, base.length - extname(specifier).length);
+    const stem = base.slice(0, base.length - specifierExtension.length);
     for (const extension of mapped) {
       candidates.push(`${stem}${extension}`);
+      candidates.push(`${stem}.d.ts`);
     }
   }
   for (const extension of MODULE_EXTENSIONS) {
     candidates.push(`${base}${extension}`);
     candidates.push(join(base, `index${extension}`));
   }
+  candidates.push(`${base}.d.ts`);
+  candidates.push(join(base, "index.d.ts"));
   candidates.push(base);
   for (const candidate of candidates) {
     if (existsSync(candidate)) {
@@ -265,6 +278,145 @@ export function collectImportedTypes(
   return declarations.join("\n\n");
 }
 
+/** Largest total size of the declarations attached to a repair prompt. */
+const REPAIR_DECLARATIONS_MAX_CHARS = 4_096;
+
+/** How far a repair follows relative imports from the generated test. */
+const REPAIR_IMPORT_DEPTH = 3;
+
+/**
+ * Identifiers a compiler error names as types, quoted in the diagnostic text.
+ */
+export function typeNamesFromErrors(errors: readonly string[]): string[] {
+  const names: string[] = [];
+  for (const error of errors) {
+    for (const match of error.matchAll(/'([^']+)'/g)) {
+      // Strip generic arguments and array suffixes: 'Input<string>' -> 'Input'.
+      const raw = (match[1] ?? "").replace(/<.*$/, "").replace(/\[\]$/, "").trim();
+      if (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(raw) && !names.includes(raw)) {
+        names.push(raw);
+      }
+    }
+  }
+  return names;
+}
+
+/**
+ * The declarations of the types the compiler errors name, for the repair
+ * prompt.
+ *
+ * Relative imports are followed from the generated test into the analysed
+ * repository (its `.ts` sources or `.d.ts` declarations) and the matching
+ * interface, type alias or function signature is taken, capped to a few KB.
+ * Bare package imports are not followed.
+ */
+export function collectRepairDeclarations(
+  root: string,
+  testPath: string,
+  testSource: string,
+  errors: readonly string[],
+): string {
+  const names = typeNamesFromErrors(errors);
+  if (names.length === 0) {
+    return "";
+  }
+  const visited = new Set<string>([toPosix(testPath)]);
+  const queue: { file: string; depth: number }[] = [];
+  const enqueue = (sourceFile: ts.SourceFile, fromFile: string, depth: number) => {
+    if (depth >= REPAIR_IMPORT_DEPTH) {
+      return;
+    }
+    for (const statement of sourceFile.statements) {
+      if (!ts.isImportDeclaration(statement)) {
+        continue;
+      }
+      const specifier = (statement.moduleSpecifier as ts.StringLiteral).text;
+      const resolved = resolveImportedFile(root, fromFile, specifier);
+      if (resolved === null) {
+        continue;
+      }
+      const relativePath = toPosix(relative(root, resolved));
+      if (!visited.has(relativePath)) {
+        visited.add(relativePath);
+        queue.push({ file: relativePath, depth: depth + 1 });
+      }
+    }
+  };
+  enqueue(
+    ts.createSourceFile(testPath, testSource, ts.ScriptTarget.Latest, true),
+    testPath,
+    0,
+  );
+
+  const declarations = new Map<string, string>();
+  while (queue.length > 0) {
+    const entry = queue.shift();
+    if (entry === undefined) {
+      break;
+    }
+    let text: string;
+    try {
+      text = readFileSync(join(root, entry.file), "utf8");
+    } catch {
+      continue;
+    }
+    const sourceFile = ts.createSourceFile(
+      entry.file,
+      text,
+      ts.ScriptTarget.Latest,
+      true,
+    );
+    for (const statement of sourceFile.statements) {
+      if (
+        ts.isInterfaceDeclaration(statement) ||
+        ts.isTypeAliasDeclaration(statement)
+      ) {
+        const name = statement.name.text;
+        if (names.includes(name) && !declarations.has(name)) {
+          declarations.set(
+            name,
+            text.slice(statement.getStart(sourceFile), statement.end).trim(),
+          );
+        }
+      } else if (ts.isFunctionDeclaration(statement) && statement.name !== undefined) {
+        const name = statement.name.text;
+        if (names.includes(name) && !declarations.has(name)) {
+          // Only the signature: the body is not needed to type the call.
+          const end =
+            statement.body !== undefined
+              ? statement.body.getStart(sourceFile)
+              : statement.end;
+          declarations.set(
+            name,
+            text.slice(statement.getStart(sourceFile), end).trim(),
+          );
+        }
+      }
+    }
+    enqueue(sourceFile, entry.file, entry.depth);
+  }
+
+  const parts: string[] = [];
+  let total = 0;
+  for (const name of names) {
+    const declaration = declarations.get(name);
+    if (declaration === undefined) {
+      continue;
+    }
+    if (total + declaration.length > REPAIR_DECLARATIONS_MAX_CHARS) {
+      const room = REPAIR_DECLARATIONS_MAX_CHARS - total;
+      if (room > 0) {
+        parts.push(declaration.slice(0, room));
+      }
+      parts.push("... (truncated)");
+      break;
+    }
+    parts.push(declaration);
+    total += declaration.length;
+  }
+  return parts.join("\n\n");
+}
+
 /**
  * Builds the prompt messages for one function.
  *
@@ -336,7 +488,18 @@ function buildRepairPrompt(
   func: ChangedFunction,
   previousOutput: string,
   errors: readonly string[],
+  declarations: string,
 ): readonly ChatMessage[] {
+  const types =
+    declarations.trim().length === 0
+      ? ""
+      : `
+Declarations of the types named in the errors, from this repository:
+
+\`\`\`ts
+${declarations.trim()}
+\`\`\`
+`;
   return [
     {
       role: "user",
@@ -347,14 +510,14 @@ Compiler output:
 \`\`\`
 ${errors.join("\n")}
 \`\`\`
-
+${types}
 Previous output:
 
 \`\`\`ts
 ${previousOutput}
 \`\`\`
 
-Rewrite the complete test file so it type-checks. Reply with the raw TypeScript file content only.`,
+Fix the type errors above and keep the test's behaviour. Rewrite the complete test file so it type-checks. Reply with the raw TypeScript file content only.`,
     },
   ];
 }
@@ -509,6 +672,7 @@ export async function generateTests(
 
   const generated: GeneratedTest[] = [];
   const failures: GenerateFailure[] = [];
+  const testRepairs: RunLogTest[] = [];
   const testPaths = resolveTestPaths(functions);
   const runStarted = Date.now();
   const models: string[] = [];
@@ -544,7 +708,13 @@ export async function generateTests(
     let lastErrors: string[] = [];
     let done = false;
     let truncated = false;
+    let repairAttempted = false;
+    let repaired = false;
     for (let attempt = 1; attempt <= MAX_ATTEMPTS && !done; attempt += 1) {
+      if (attempt > 1) {
+        // Exactly one repair pass per test; never a loop.
+        repairAttempted = true;
+      }
       let answer: LlmResult;
       try {
         answer = await chat({
@@ -605,17 +775,35 @@ export async function generateTests(
 
       lastErrors = typeCheck(root, testPath);
       if (lastErrors.length === 0) {
-        generated.push({ func, path: testPath, attempts: attempt });
+        repaired = attempt > 1;
+        generated.push({
+          func,
+          path: testPath,
+          attempts: attempt,
+          repairAttempts: attempt > 1 ? 1 : 0,
+          repaired,
+        });
         done = true;
         continue;
       }
       if (attempt < MAX_ATTEMPTS) {
+        const declarations = collectRepairDeclarations(
+          root,
+          testPath,
+          source,
+          lastErrors,
+        );
         messages = [
           ...messages,
-          ...buildRepairPrompt(func, source, lastErrors),
+          ...buildRepairPrompt(func, source, lastErrors, declarations),
         ];
       }
     }
+    testRepairs.push({
+      id: func.id,
+      repair_attempts: repairAttempted ? 1 : 0,
+      repaired,
+    });
 
     if (!done) {
       rmSync(join(root, testPath), { force: true });
@@ -642,6 +830,7 @@ export async function generateTests(
     models,
     usage,
     usageByModel,
+    testRepairs,
     durationMs: Date.now() - runStarted,
   };
 }

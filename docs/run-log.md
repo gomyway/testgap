@@ -26,6 +26,11 @@ Fields:
   mutation stage did not run.
 - `droppedTests` — tests that were not kept (failed baseline, vacuous, or
   unmutable).
+- `tests` — per-test repair records: `id` (the function id), `repair_attempts`
+  (0 or 1: whether the type-error repair pass ran for that test) and
+  `repaired` (true when the repaired test passed the TypeScript check).
+- `repairAttempts`, `repaired` — totals of the two per-test repair fields,
+  also shown in the run summary and the report.
 
 Where it appears:
 

@@ -17,6 +17,7 @@ const BASE: RunLogSource = {
     { state: "SURVIVED" },
   ],
   truncated: 0,
+  testRepairs: [],
 };
 
 describe("mutationScore", () => {
@@ -83,6 +84,34 @@ describe("buildRunLogEntry", () => {
     expect(entry.reasoningTokens).toBe(60);
     expect(entry.testsGenerated).toBe(0);
     expect(entry.truncated).toBe(1);
+  });
+
+  it("records per-test repair attempts and repaired counts", () => {
+    const entry = buildRunLogEntry(
+      {
+        ...BASE,
+        testRepairs: [
+          { id: "src/a.ts#a", repair_attempts: 1, repaired: true },
+          { id: "src/b.ts#b", repair_attempts: 0, repaired: false },
+        ],
+      },
+      2,
+    );
+
+    expect(entry.tests).toEqual([
+      { id: "src/a.ts#a", repair_attempts: 1, repaired: true },
+      { id: "src/b.ts#b", repair_attempts: 0, repaired: false },
+    ]);
+    expect(entry.repairAttempts).toBe(1);
+    expect(entry.repaired).toBe(1);
+    expect(JSON.parse(runLogLine(entry))).toMatchObject({
+      tests: [
+        { id: "src/a.ts#a", repair_attempts: 1, repaired: true },
+        { id: "src/b.ts#b", repair_attempts: 0, repaired: false },
+      ],
+      repairAttempts: 1,
+      repaired: 1,
+    });
   });
 
   it("is one JSON line", () => {

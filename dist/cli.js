@@ -690,17 +690,21 @@ function resolveImportedFile(root, fromFile, specifier) {
   }
   const base = join3(root, dirname2(fromFile), specifier);
   const candidates = [];
-  const mapped = JS_IMPORT_SOURCE[extname(specifier)];
+  const specifierExtension = extname(specifier);
+  const mapped = JS_IMPORT_SOURCE[specifierExtension];
   if (mapped !== void 0) {
-    const stem = base.slice(0, base.length - extname(specifier).length);
+    const stem = base.slice(0, base.length - specifierExtension.length);
     for (const extension of mapped) {
       candidates.push(`${stem}${extension}`);
+      candidates.push(`${stem}.d.ts`);
     }
   }
   for (const extension of MODULE_EXTENSIONS) {
     candidates.push(`${base}${extension}`);
     candidates.push(join3(base, `index${extension}`));
   }
+  candidates.push(`${base}.d.ts`);
+  candidates.push(join3(base, "index.d.ts"));
   candidates.push(base);
   for (const candidate of candidates) {
     if (existsSync2(candidate)) {
@@ -764,6 +768,112 @@ function collectImportedTypes(root, moduleFile, moduleSource) {
   }
   return declarations.join("\n\n");
 }
+var REPAIR_DECLARATIONS_MAX_CHARS = 4096;
+var REPAIR_IMPORT_DEPTH = 3;
+function typeNamesFromErrors(errors) {
+  const names = [];
+  for (const error of errors) {
+    for (const match of error.matchAll(/'([^']+)'/g)) {
+      const raw = (match[1] ?? "").replace(/<.*$/, "").replace(/\[\]$/, "").trim();
+      if (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(raw) && !names.includes(raw)) {
+        names.push(raw);
+      }
+    }
+  }
+  return names;
+}
+function collectRepairDeclarations(root, testPath, testSource, errors) {
+  const names = typeNamesFromErrors(errors);
+  if (names.length === 0) {
+    return "";
+  }
+  const visited = /* @__PURE__ */ new Set([toPosix2(testPath)]);
+  const queue = [];
+  const enqueue = (sourceFile, fromFile, depth) => {
+    if (depth >= REPAIR_IMPORT_DEPTH) {
+      return;
+    }
+    for (const statement of sourceFile.statements) {
+      if (!ts3.isImportDeclaration(statement)) {
+        continue;
+      }
+      const specifier = statement.moduleSpecifier.text;
+      const resolved = resolveImportedFile(root, fromFile, specifier);
+      if (resolved === null) {
+        continue;
+      }
+      const relativePath = toPosix2(relative2(root, resolved));
+      if (!visited.has(relativePath)) {
+        visited.add(relativePath);
+        queue.push({ file: relativePath, depth: depth + 1 });
+      }
+    }
+  };
+  enqueue(
+    ts3.createSourceFile(testPath, testSource, ts3.ScriptTarget.Latest, true),
+    testPath,
+    0
+  );
+  const declarations = /* @__PURE__ */ new Map();
+  while (queue.length > 0) {
+    const entry2 = queue.shift();
+    if (entry2 === void 0) {
+      break;
+    }
+    let text;
+    try {
+      text = readFileSync3(join3(root, entry2.file), "utf8");
+    } catch {
+      continue;
+    }
+    const sourceFile = ts3.createSourceFile(
+      entry2.file,
+      text,
+      ts3.ScriptTarget.Latest,
+      true
+    );
+    for (const statement of sourceFile.statements) {
+      if (ts3.isInterfaceDeclaration(statement) || ts3.isTypeAliasDeclaration(statement)) {
+        const name = statement.name.text;
+        if (names.includes(name) && !declarations.has(name)) {
+          declarations.set(
+            name,
+            text.slice(statement.getStart(sourceFile), statement.end).trim()
+          );
+        }
+      } else if (ts3.isFunctionDeclaration(statement) && statement.name !== void 0) {
+        const name = statement.name.text;
+        if (names.includes(name) && !declarations.has(name)) {
+          const end = statement.body !== void 0 ? statement.body.getStart(sourceFile) : statement.end;
+          declarations.set(
+            name,
+            text.slice(statement.getStart(sourceFile), end).trim()
+          );
+        }
+      }
+    }
+    enqueue(sourceFile, entry2.file, entry2.depth);
+  }
+  const parts = [];
+  let total = 0;
+  for (const name of names) {
+    const declaration = declarations.get(name);
+    if (declaration === void 0) {
+      continue;
+    }
+    if (total + declaration.length > REPAIR_DECLARATIONS_MAX_CHARS) {
+      const room = REPAIR_DECLARATIONS_MAX_CHARS - total;
+      if (room > 0) {
+        parts.push(declaration.slice(0, room));
+      }
+      parts.push("... (truncated)");
+      break;
+    }
+    parts.push(declaration);
+    total += declaration.length;
+  }
+  return parts.join("\n\n");
+}
 function buildPrompt(func, moduleSource, importSpecifier, testPath, sampleTest, importedTypes = "") {
   const span = sliceLines(moduleSource, func.startLine, func.endLine);
   const types = importedTypes.trim().length === 0 ? "" : `
@@ -811,7 +921,14 @@ Hard rules:
     }
   ];
 }
-function buildRepairPrompt(func, previousOutput, errors) {
+function buildRepairPrompt(func, previousOutput, errors, declarations) {
+  const types = declarations.trim().length === 0 ? "" : `
+Declarations of the types named in the errors, from this repository:
+
+\`\`\`ts
+${declarations.trim()}
+\`\`\`
+`;
   return [
     {
       role: "user",
@@ -822,14 +939,14 @@ Compiler output:
 \`\`\`
 ${errors.join("\n")}
 \`\`\`
-
+${types}
 Previous output:
 
 \`\`\`ts
 ${previousOutput}
 \`\`\`
 
-Rewrite the complete test file so it type-checks. Reply with the raw TypeScript file content only.`
+Fix the type errors above and keep the test's behaviour. Rewrite the complete test file so it type-checks. Reply with the raw TypeScript file content only.`
     }
   ];
 }
@@ -929,6 +1046,7 @@ async function generateTests(root, functions, options = {}) {
   const sampleTest = options.sampleTest === void 0 ? readSampleTest(root, null) : options.sampleTest;
   const generated = [];
   const failures = [];
+  const testRepairs = [];
   const testPaths = resolveTestPaths(functions);
   const runStarted = Date.now();
   const models = [];
@@ -960,7 +1078,12 @@ async function generateTests(root, functions, options = {}) {
     let lastErrors = [];
     let done = false;
     let truncated = false;
+    let repairAttempted = false;
+    let repaired = false;
     for (let attempt = 1; attempt <= MAX_ATTEMPTS && !done; attempt += 1) {
+      if (attempt > 1) {
+        repairAttempted = true;
+      }
       let answer;
       try {
         answer = await chat({
@@ -1013,17 +1136,35 @@ async function generateTests(root, functions, options = {}) {
 `);
       lastErrors = typeCheck(root, testPath);
       if (lastErrors.length === 0) {
-        generated.push({ func, path: testPath, attempts: attempt });
+        repaired = attempt > 1;
+        generated.push({
+          func,
+          path: testPath,
+          attempts: attempt,
+          repairAttempts: attempt > 1 ? 1 : 0,
+          repaired
+        });
         done = true;
         continue;
       }
       if (attempt < MAX_ATTEMPTS) {
+        const declarations = collectRepairDeclarations(
+          root,
+          testPath,
+          source,
+          lastErrors
+        );
         messages = [
           ...messages,
-          ...buildRepairPrompt(func, source, lastErrors)
+          ...buildRepairPrompt(func, source, lastErrors, declarations)
         ];
       }
     }
+    testRepairs.push({
+      id: func.id,
+      repair_attempts: repairAttempted ? 1 : 0,
+      repaired
+    });
     if (!done) {
       rmSync(join3(root, testPath), { force: true });
       if (truncated) {
@@ -1047,6 +1188,7 @@ async function generateTests(root, functions, options = {}) {
     models,
     usage,
     usageByModel,
+    testRepairs,
     durationMs: Date.now() - runStarted
   };
 }
@@ -1140,6 +1282,11 @@ function mutationScore(verdicts) {
 }
 function buildRunLogEntry(source, functionsMapped) {
   const model = source.models[0] ?? (source.summary.mocked ? "mocked" : null);
+  const tests = source.testRepairs.map((test) => ({
+    id: test.id,
+    repair_attempts: test.repair_attempts,
+    repaired: test.repaired
+  }));
   return {
     time: (/* @__PURE__ */ new Date()).toISOString(),
     model,
@@ -1152,7 +1299,10 @@ function buildRunLogEntry(source, functionsMapped) {
     passingOnHead: source.summary.passOnHead,
     mutationScore: mutationScore(source.mutantVerdicts),
     droppedTests: source.summary.dropped,
-    truncated: source.truncated
+    truncated: source.truncated,
+    tests,
+    repairAttempts: tests.reduce((sum, test) => sum + test.repair_attempts, 0),
+    repaired: tests.filter((test) => test.repaired).length
   };
 }
 function runLogLine(entry2) {
@@ -1188,6 +1338,11 @@ function totalCost(usageByModel) {
   return total;
 }
 function buildReportData(facts) {
+  const repairAttempts = facts.testRepairs.reduce(
+    (sum, test) => sum + test.repair_attempts,
+    0
+  );
+  const repaired = facts.testRepairs.filter((test) => test.repaired).length;
   return {
     summary: {
       generated: facts.generated,
@@ -1195,6 +1350,8 @@ function buildReportData(facts) {
       verified: facts.verifiedTests.length,
       dropped: facts.dropped,
       failedBaseline: facts.failedBaseline,
+      repairAttempts,
+      repaired,
       mocked: facts.mocked
     },
     verifiedTests: facts.verifiedTests,
@@ -1218,7 +1375,8 @@ function buildReportData(facts) {
           mocked: facts.mocked
         },
         mutantVerdicts: facts.mutantVerdicts,
-        truncated: facts.truncated
+        truncated: facts.truncated,
+        testRepairs: facts.testRepairs
       },
       facts.functionsMapped
     )
@@ -1233,6 +1391,10 @@ function summaryLine(summary) {
   ];
   if (summary.failedBaseline > 0) {
     parts.push(`${summary.failedBaseline} failed baseline`);
+  }
+  if (summary.repairAttempts > 0) {
+    parts.push(`${summary.repairAttempts} repair attempted`);
+    parts.push(`${summary.repaired} repaired`);
   }
   const line = parts.join(", ");
   return summary.mocked ? `${line} (mocked)` : line;
@@ -1296,6 +1458,10 @@ function renderMarkdown(data) {
   const models = data.models.length > 0 ? data.models.map((model) => `\`${model}\``).join(", ") : "none";
   lines.push(`- Model reported by the provider: ${models}`);
   lines.push(`- tokens: ${data.usage.totalTokens}`);
+  if (data.summary.repairAttempts > 0) {
+    lines.push(`- repair attempts: ${data.summary.repairAttempts}`);
+    lines.push(`- repaired: ${data.summary.repaired}`);
+  }
   lines.push(costLine(data));
   lines.push(`- duration: ${data.durationMs} ms`);
   lines.push(`- version: ${data.version}`);
@@ -2359,6 +2525,7 @@ async function runCommand(command, options, root, diffText) {
         providerModels: report.models,
         truncated,
         usageByModel: report.models.length > 0 ? report.usageByModel : {},
+        testRepairs: report.testRepairs,
         usage: report.usage,
         durationMs: Date.now() - runStarted,
         headResults: runReport.results.map((test) => ({
@@ -2372,10 +2539,16 @@ async function runCommand(command, options, root, diffText) {
       if (options.format === null) {
         const suffix = mocked ? " (mocked)" : "";
         const headSummary = `${report.generated.length} generated, ${runReport.passed} pass on head`;
+        const repairAttempts = report.testRepairs.reduce(
+          (count, test) => count + test.repair_attempts,
+          0
+        );
+        const repaired = report.testRepairs.filter((test) => test.repaired).length;
+        const repairSummary = repairAttempts > 0 ? `, ${repairAttempts} repair attempted, ${repaired} repaired` : "";
         const baselineSummary = failedBaseline > 0 ? `, ${failedBaseline} failed baseline` : "";
         process.stdout.write(
-          options.noMutate ? `${headSummary}${suffix}
-` : `${headSummary}, ${verified} verified, ${dropped} dropped${baselineSummary}${suffix}
+          options.noMutate ? `${headSummary}${repairSummary}${suffix}
+` : `${headSummary}, ${verified} verified, ${dropped} dropped${repairSummary}${baselineSummary}${suffix}
 `
         );
         if (runReport.collectionErrors.length > 0) {

@@ -351,10 +351,73 @@ describe("generateTests", () => {
 
       expect(report.failures).toEqual([]);
       expect(report.generated[0]?.attempts).toBe(2);
+      expect(report.generated[0]?.repairAttempts).toBe(1);
+      expect(report.generated[0]?.repaired).toBe(true);
+      expect(report.testRepairs).toEqual([
+        { id: "src/alpha.ts#add", repair_attempts: 1, repaired: true },
+      ]);
       const repairPrompt = prompts[1] ?? "";
       expect(repairPrompt).toContain("did not type-check");
       expect(repairPrompt).toContain("Compiler output");
       expect(repairPrompt).toMatch(/TS\d+/);
+      expect(repairPrompt).toContain("Fix the type errors above");
+    },
+    60_000,
+  );
+
+  it(
+    "repairs a type error with the declarations the error names",
+    async () => {
+      const moduleSource = [
+        'import type { Input } from "./types.js";',
+        "",
+        "export function readRetry(input: Input): number {",
+        "  return input.retry ?? 0;",
+        "}",
+        "",
+      ].join("\n");
+      const root = makeRoot({
+        "src/types.ts":
+          "export interface Input {\n  url: string;\n  retry?: number;\n}\n",
+        "src/module.ts": moduleSource,
+      });
+      const [func] = extractFunctions("src/module.ts", moduleSource);
+      expect(func).toBeDefined();
+
+      const prompts: string[] = [];
+      let captured = { name: "", specifier: "" };
+      const chat = mockChat((call, prompt) => {
+        prompts.push(prompt);
+        if (call === 1) {
+          captured = describeFunction(prompt);
+          return [
+            `import { ${captured.name} } from "${captured.specifier}";`,
+            'import type { Input } from "../src/types.js";',
+            "const bad: Input = 42;",
+            "export { bad };",
+            "",
+          ].join("\n");
+        }
+        return validTestFor(captured.name, captured.specifier);
+      });
+
+      const report = await generateTests(root, [func as ChangedFunction], {
+        chat,
+      });
+
+      expect(report.failures).toEqual([]);
+      expect(report.generated[0]?.repairAttempts).toBe(1);
+      expect(report.generated[0]?.repaired).toBe(true);
+      expect(report.testRepairs).toEqual([
+        { id: "src/module.ts#readRetry", repair_attempts: 1, repaired: true },
+      ]);
+      const repairPrompt = prompts[1] ?? "";
+      expect(repairPrompt).toContain("TS2322");
+      expect(repairPrompt).toContain("Declarations of the types named in the errors");
+      expect(repairPrompt).toContain("export interface Input");
+      expect(repairPrompt).toContain("url: string;");
+      expect(repairPrompt).toContain("retry?: number;");
+      expect(repairPrompt).toContain("Fix the type errors above");
     },
     60_000,
   );

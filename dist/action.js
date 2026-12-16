@@ -69,6 +69,10 @@ function summaryLine(summary) {
   if (summary.failedBaseline > 0) {
     parts.push(`${summary.failedBaseline} failed baseline`);
   }
+  if (summary.repairAttempts > 0) {
+    parts.push(`${summary.repairAttempts} repair attempted`);
+    parts.push(`${summary.repaired} repaired`);
+  }
   const line = parts.join(", ");
   return summary.mocked ? `${line} (mocked)` : line;
 }
@@ -131,6 +135,10 @@ function renderMarkdown(data) {
   const models = data.models.length > 0 ? data.models.map((model) => `\`${model}\``).join(", ") : "none";
   lines.push(`- Model reported by the provider: ${models}`);
   lines.push(`- tokens: ${data.usage.totalTokens}`);
+  if (data.summary.repairAttempts > 0) {
+    lines.push(`- repair attempts: ${data.summary.repairAttempts}`);
+    lines.push(`- repaired: ${data.summary.repaired}`);
+  }
   lines.push(costLine(data));
   lines.push(`- duration: ${data.durationMs} ms`);
   lines.push(`- version: ${data.version}`);
