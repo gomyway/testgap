@@ -405,20 +405,20 @@ async function chatComplete(options) {
         data = await response.json();
       } catch {
         throw new LlmError(
-          `model response was not valid JSON (HTTP ${response.status})`,
+          `model response JSON was invalid (HTTP ${response.status})`,
           response.status
         );
       }
       const text = data.choices?.[0]?.message?.content ?? "";
       const finishReason = data.choices?.[0]?.finish_reason ?? null;
-      if (finishReason === "length" && !lengthRetried) {
+      if (finishReason === "length" && !lengthRetried && options.allowEmptyText !== true) {
         lengthRetried = true;
         currentMaxTokens *= 2;
         continue;
       }
-      if (text.trim().length === 0) {
+      if (text.trim().length === 0 && options.allowEmptyText !== true) {
         throw new LlmError(
-          `model returned an empty answer (HTTP ${response.status})`,
+          `model returned an empty answer: text was empty (HTTP ${response.status}, finish_reason: ${finishReason ?? "none"})`,
           response.status
         );
       }
@@ -442,6 +442,19 @@ async function chatComplete(options) {
       status
     );
   }
+}
+var PROBE_MAX_TOKENS = 1024;
+async function probeModel(options) {
+  return chatComplete({
+    messages: [{ role: "user", content: "ping" }],
+    model: options.model,
+    maxTokens: options.maxTokens ?? PROBE_MAX_TOKENS,
+    allowEmptyText: true,
+    ...options.baseUrl === void 0 ? {} : { baseUrl: options.baseUrl },
+    ...options.fetchImpl === void 0 ? {} : { fetchImpl: options.fetchImpl },
+    ...options.apiKey === void 0 ? {} : { apiKey: options.apiKey },
+    ...options.sleep === void 0 ? {} : { sleep: options.sleep }
+  });
 }
 
 // src/untested.ts
@@ -1988,12 +2001,14 @@ async function runCommand(command, options, root, diffText) {
   }
   if (live && explicit === "auto") {
     try {
-      await chatComplete({
-        messages: [{ role: "user", content: "ping" }],
-        maxTokens: 16,
+      const probe2 = await probeModel({
         model: "auto",
         ...options.baseUrl === null ? {} : { baseUrl: options.baseUrl }
       });
+      process.stderr.write(
+        `model probe ok: provider reported ${probe2.model}
+`
+      );
     } catch (error) {
       const status = error instanceof LlmError ? error.status : null;
       const message = error instanceof Error ? error.message : String(error);

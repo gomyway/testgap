@@ -47,6 +47,12 @@ export interface ChatOptions {
   readonly maxTokens?: number;
   readonly temperature?: number;
   /**
+   * Accept a well-formed 200 response whose text is empty (used by the
+   * model probe, where a reasoning model may spend the whole budget before
+   * emitting text).
+   */
+  readonly allowEmptyText?: boolean;
+  /**
    * Key override for mocked runs and tests. The CLI leaves this unset, so
    * real requests always read the key from the environment.
    */
@@ -163,22 +169,28 @@ export async function chatComplete(options: ChatOptions): Promise<LlmResult> {
         data = (await response.json()) as ChatCompletionResponse;
       } catch {
         throw new LlmError(
-          `model response was not valid JSON (HTTP ${response.status})`,
+          `model response JSON was invalid (HTTP ${response.status})`,
           response.status,
         );
       }
       const text = data.choices?.[0]?.message?.content ?? "";
       const finishReason = data.choices?.[0]?.finish_reason ?? null;
-      if (finishReason === "length" && !lengthRetried) {
+      if (
+        finishReason === "length" &&
+        !lengthRetried &&
+        options.allowEmptyText !== true
+      ) {
         // Output was cut off at the budget (reasoning tokens can consume part
         // of it): retry once with double the budget.
         lengthRetried = true;
         currentMaxTokens *= 2;
         continue;
       }
-      if (text.trim().length === 0) {
+      if (text.trim().length === 0 && options.allowEmptyText !== true) {
         throw new LlmError(
-          `model returned an empty answer (HTTP ${response.status})`,
+          `model returned an empty answer: text was empty (HTTP ${response.status}, finish_reason: ${
+            finishReason ?? "none"
+          })`,
           response.status,
         );
       }
@@ -206,4 +218,36 @@ export async function chatComplete(options: ChatOptions): Promise<LlmResult> {
       status,
     );
   }
+}
+
+/** Default token budget for the small model probe. */
+export const PROBE_MAX_TOKENS = 1024;
+
+/** Options for the model probe. */
+export interface ProbeOptions {
+  readonly model: string;
+  readonly baseUrl?: string;
+  readonly fetchImpl?: typeof fetch;
+  readonly apiKey?: string;
+  readonly maxTokens?: number;
+  readonly sleep?: (ms: number) => Promise<void>;
+}
+
+/**
+ * Makes one small call to check that a model answers at all.
+ *
+ * A 200 response with a well-formed body passes even when the text is empty,
+ * because a reasoning model can spend the whole budget before emitting text.
+ */
+export async function probeModel(options: ProbeOptions): Promise<LlmResult> {
+  return chatComplete({
+    messages: [{ role: "user", content: "ping" }],
+    model: options.model,
+    maxTokens: options.maxTokens ?? PROBE_MAX_TOKENS,
+    allowEmptyText: true,
+    ...(options.baseUrl === undefined ? {} : { baseUrl: options.baseUrl }),
+    ...(options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),
+    ...(options.apiKey === undefined ? {} : { apiKey: options.apiKey }),
+    ...(options.sleep === undefined ? {} : { sleep: options.sleep }),
+  });
 }

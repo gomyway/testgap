@@ -4,6 +4,7 @@ import {
   DEFAULT_MODEL,
   LlmError,
   modelId,
+  probeModel,
 } from "../src/llm.js";
 
 const RESPONSE_BODY = {
@@ -294,5 +295,78 @@ describe("chatComplete strict responses", () => {
     await expect(
       chatComplete({ messages, fetchImpl: asFetch(fetchMock), sleep: async () => {} }),
     ).rejects.toMatchObject({ status: 200 });
+  });
+});
+
+describe("probeModel", () => {
+  it("passes on 200 with empty text and finish_reason length, reporting the provider model", async () => {
+    const bodies: { max_tokens: number }[] = [];
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body ?? "{}")) as { max_tokens: number });
+      return jsonResponse({
+        model: "accounts/fireworks/models/provider-auto",
+        choices: [
+          { message: { role: "assistant", content: "" }, finish_reason: "length" },
+        ],
+        usage: { prompt_tokens: 5, completion_tokens: 1024, total_tokens: 1029 },
+      });
+    });
+
+    const result = await probeModel({
+      model: "auto",
+      fetchImpl: asFetch(fetchMock),
+      sleep: async () => {},
+    });
+
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]?.max_tokens).toBe(1024);
+    expect(result.model).toBe("accounts/fireworks/models/provider-auto");
+    expect(result.finishReason).toBe("length");
+  });
+
+  it("fails on an invalid JSON body", async () => {
+    const fetchMock = vi.fn(async () => new Response("not json", { status: 200 }));
+
+    await expect(
+      probeModel({ model: "auto", fetchImpl: asFetch(fetchMock), sleep: async () => {} }),
+    ).rejects.toMatchObject({ status: 200 });
+  });
+});
+
+describe("LLM error causes", () => {
+  it("names empty text and the finish_reason on an empty generation answer", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        model: RESPONSE_BODY.model,
+        choices: [
+          { message: { role: "assistant", content: "" }, finish_reason: "length" },
+        ],
+        usage: { prompt_tokens: 5, completion_tokens: 2048, total_tokens: 2053 },
+      }),
+    );
+
+    let message = "";
+    try {
+      await chatComplete({ messages, maxTokens: 1024, fetchImpl: asFetch(fetchMock), sleep: async () => {} });
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    expect(message).toContain("empty");
+    expect(message).toContain("text was empty");
+    expect(message).toContain("finish_reason: length");
+    expect(message).toContain("HTTP 200");
+  });
+
+  it("says the JSON was invalid for an unparsable answer", async () => {
+    const fetchMock = vi.fn(async () => new Response("<html>oops</html>", { status: 200 }));
+
+    let message = "";
+    try {
+      await chatComplete({ messages, fetchImpl: asFetch(fetchMock), sleep: async () => {} });
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    expect(message).toContain("JSON was invalid");
+    expect(message).toContain("HTTP 200");
   });
 });

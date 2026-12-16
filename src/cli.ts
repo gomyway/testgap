@@ -25,7 +25,7 @@ import {
   materializeRef,
   removeMaterialized,
 } from "./git.js";
-import { chatComplete, hasApiKey, LlmError } from "./llm.js";
+import { chatComplete, hasApiKey, LlmError, probeModel } from "./llm.js";
 import type { ChatOptions } from "./llm.js";
 import { explicitModel } from "./config.js";
 import {
@@ -415,14 +415,17 @@ async function runCommand(
   }
   if (live && explicit === "auto") {
     // "auto" lets the route pick a model, so make one small test call first
-    // and stop with the HTTP status unless it answers 200.
+    // and stop with the HTTP status unless it answers 200. The probe uses a
+    // generous budget and passes on a well-formed 200 even with empty text,
+    // since a reasoning model may spend the budget before emitting text.
     try {
-      await chatComplete({
-        messages: [{ role: "user", content: "ping" }],
-        maxTokens: 16,
+      const probe = await probeModel({
         model: "auto",
         ...(options.baseUrl === null ? {} : { baseUrl: options.baseUrl }),
       });
+      process.stderr.write(
+        `model probe ok: provider reported ${probe.model}\n`,
+      );
     } catch (error) {
       const status = error instanceof LlmError ? error.status : null;
       const message = error instanceof Error ? error.message : String(error);

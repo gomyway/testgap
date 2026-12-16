@@ -419,3 +419,55 @@ describe("cli strict live runs", () => {
     60_000,
   );
 });
+
+describe("cli auto probe", () => {
+  it(
+    "passes the probe on 200 empty text with finish_reason length and logs the reported model",
+    async () => {
+      delete process.env["TESTGAP_MODEL"];
+      const bodies: { max_tokens: number; model: string }[] = [];
+      let call = 0;
+      const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        bodies.push(JSON.parse(String(init?.body ?? "{}")) as { max_tokens: number; model: string });
+        call += 1;
+        if (call === 1) {
+          return new Response(
+            JSON.stringify({
+              model: "accounts/fireworks/models/provider-auto",
+              choices: [
+                { message: { role: "assistant", content: "" }, finish_reason: "length" },
+              ],
+              usage: { prompt_tokens: 5, completion_tokens: 1024, total_tokens: 1029 },
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response("Model not found", { status: 404 });
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      const { root, diffPath } = makeProject("");
+      try {
+        const code = await main([
+          "run",
+          "--diff",
+          diffPath,
+          "--root",
+          root,
+          "--model",
+          "auto",
+        ]);
+
+        expect(code).toBe(1);
+        expect(stderr()).toContain(
+          "model probe ok: provider reported accounts/fireworks/models/provider-auto",
+        );
+        expect(stderr()).toContain("HTTP 404");
+        expect(bodies[0]?.max_tokens).toBe(1024);
+        expect(bodies[0]?.model).toBe("auto");
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+    60_000,
+  );
+});
