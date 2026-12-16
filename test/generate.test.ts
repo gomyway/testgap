@@ -12,12 +12,14 @@ import { afterEach, describe, expect, it } from "vitest";
 import { extractFunctions, type ChangedFunction } from "../src/functions.js";
 import {
   buildPrompt,
+  collectImportedTypes,
   generateTests,
   generatedTestPath,
   importSpecifierFor,
   resolveTestPaths,
   stripFences,
 } from "../src/generate.js";
+import { LlmError } from "../src/llm.js";
 import type { ChatOptions, LlmResult } from "../src/llm.js";
 
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -186,9 +188,104 @@ describe("buildPrompt", () => {
     expect(prompt).toContain("Never mock the function under test");
     expect(prompt).toContain("Style sample");
   });
+
+  it("includes the imported type declarations when given", () => {
+    const func: ChangedFunction = {
+      id: "src/merge.ts#deepMerge",
+      file: "src/merge.ts",
+      name: "deepMerge",
+      kind: "function",
+      className: null,
+      startLine: 1,
+      endLine: 3,
+    };
+    const messages = buildPrompt(
+      func,
+      "export function deepMerge(input: Input): void { void input; }\n",
+      "../src/merge.js",
+      ".testgap/deepMerge.testgap.test.ts",
+      null,
+      "export interface Input { retry?: number | object; }",
+    );
+    const prompt = messages[1]?.content ?? "";
+
+    expect(prompt).toContain("Imported type declarations");
+    expect(prompt).toContain("export interface Input");
+    expect(prompt).toContain("retry?: number | object;");
+  });
+});
+
+describe("collectImportedTypes", () => {
+  it("resolves the type and interface declarations the module imports", () => {
+    const root = makeRoot({
+      "src/types.ts": [
+        "export interface Input {",
+        "  retry?: number | object;",
+        "}",
+        "",
+        "export type Header = Record<string, string>;",
+        "",
+        "export function notAType(): void {}",
+        "",
+      ].join("\n"),
+      "src/module.ts": [
+        'import type { Input, Header } from "./types.js";',
+        'import { notAType } from "./types.js";',
+        "",
+        "export function merge(input: Input, header: Header): void {",
+        "  notAType();",
+        "  void input;",
+        "  void header;",
+        "}",
+        "",
+      ].join("\n"),
+    });
+
+    const types = collectImportedTypes(
+      root,
+      "src/module.ts",
+      readFileSync(join(root, "src/module.ts"), "utf8"),
+    );
+
+    expect(types).toContain("export interface Input");
+    expect(types).toContain("retry?: number | object;");
+    expect(types).toContain("export type Header = Record<string, string>;");
+    expect(types).not.toContain("notAType");
+  });
 });
 
 describe("generateTests", () => {
+  it("keeps the provider model and token counts from a failed attempt", async () => {
+    const root = makeRoot({
+      "src/alpha.ts": "export function alpha(x: number): number {\n  return x + 1;\n}\n",
+    });
+    const funcs = extractFunctions(
+      "src/alpha.ts",
+      readFileSync(join(root, "src/alpha.ts"), "utf8"),
+    );
+    const chat = async (): Promise<LlmResult> => {
+      throw new LlmError(
+        "model returned an empty answer: text was empty (HTTP 200, finish_reason: length)",
+        200,
+        {
+          model: "accounts/fireworks/models/provider-reported",
+          usage: { promptTokens: 900, completionTokens: 4096, totalTokens: 4996 },
+        },
+      );
+    };
+
+    const report = await generateTests(root, funcs, { chat });
+
+    expect(report.generated).toHaveLength(0);
+    expect(report.failures[0]?.reason).toBe("model");
+    expect(report.models).toContain("accounts/fireworks/models/provider-reported");
+    expect(report.usage).toEqual({
+      promptTokens: 900,
+      completionTokens: 4096,
+      totalTokens: 4996,
+    });
+  });
+
   it(
     "writes one type-checking file per untested fixture function",
     async () => {

@@ -322,7 +322,7 @@ import {
   rmSync,
   writeFileSync
 } from "fs";
-import { dirname as dirname2, join as join3, relative as relative2, sep as sep2 } from "path";
+import { dirname as dirname2, extname, join as join3, relative as relative2, sep as sep2 } from "path";
 import * as ts3 from "typescript";
 
 // src/config.ts
@@ -344,15 +344,22 @@ function maxTokens() {
 // src/llm.ts
 var LlmError = class extends Error {
   status;
-  constructor(message, status) {
+  /** Usage the provider reported for the failed attempt, when it did. */
+  usage;
+  /** Model the provider reported for the failed attempt, when it did. */
+  model;
+  constructor(message, status, details) {
     super(message);
     this.name = "LlmError";
     this.status = status;
+    this.usage = details?.usage;
+    this.model = details?.model;
   }
 };
 var DEFAULT_BASE_URL = "https://api.fireworks.ai/inference/v1";
 var BASE_BACKOFF_MS = 250;
 var MAX_BACKOFF_MS = 4e3;
+var MAX_TOKENS_CAP = 32768;
 function hasApiKey() {
   const key = process.env["FIREWORKS_API_KEY"];
   return key !== void 0 && key.length > 0;
@@ -381,6 +388,8 @@ async function chatComplete(options) {
   const model = options.model ?? modelId();
   const maxRetries = options.maxRetries ?? 3;
   const sleep = options.sleep ?? ((ms) => new Promise((resolve2) => setTimeout(resolve2, ms)));
+  const log = options.log ?? ((line) => process.stderr.write(`${line}
+`));
   let currentMaxTokens = options.maxTokens ?? 256;
   let lengthRetried = false;
   const started = Date.now();
@@ -412,14 +421,24 @@ async function chatComplete(options) {
       const text = data.choices?.[0]?.message?.content ?? "";
       const finishReason = data.choices?.[0]?.finish_reason ?? null;
       if (finishReason === "length" && !lengthRetried && options.allowEmptyText !== true) {
-        lengthRetried = true;
-        currentMaxTokens *= 2;
-        continue;
+        const raised = Math.min(currentMaxTokens * 2, MAX_TOKENS_CAP);
+        if (raised > currentMaxTokens) {
+          lengthRetried = true;
+          log(
+            `model answer cut off at the token budget (finish_reason: length); retrying once with max_tokens=${raised}`
+          );
+          currentMaxTokens = raised;
+          continue;
+        }
+        log(
+          `model answer cut off at the token budget (finish_reason: length); max_tokens is already at the cap (${MAX_TOKENS_CAP})`
+        );
       }
       if (text.trim().length === 0 && options.allowEmptyText !== true) {
         throw new LlmError(
           `model returned an empty answer: text was empty (HTTP ${response.status}, finish_reason: ${finishReason ?? "none"})`,
-          response.status
+          response.status,
+          { usage: readUsage(data), model: data.model ?? model }
         );
       }
       return {
@@ -654,8 +673,101 @@ function truncate(source, maxLines) {
   return lines.length > maxLines ? `${head}
 ... (truncated)` : head;
 }
-function buildPrompt(func, moduleSource, importSpecifier, testPath, sampleTest) {
+var MODULE_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts"];
+var JS_IMPORT_SOURCE = {
+  ".js": [".ts", ".tsx"],
+  ".mjs": [".mts"],
+  ".cjs": [".cts"]
+};
+function resolveImportedFile(root, fromFile, specifier) {
+  if (!specifier.startsWith(".")) {
+    return null;
+  }
+  const base = join3(root, dirname2(fromFile), specifier);
+  const candidates = [];
+  const mapped = JS_IMPORT_SOURCE[extname(specifier)];
+  if (mapped !== void 0) {
+    const stem = base.slice(0, base.length - extname(specifier).length);
+    for (const extension of mapped) {
+      candidates.push(`${stem}${extension}`);
+    }
+  }
+  for (const extension of MODULE_EXTENSIONS) {
+    candidates.push(`${base}${extension}`);
+    candidates.push(join3(base, `index${extension}`));
+  }
+  candidates.push(base);
+  for (const candidate of candidates) {
+    if (existsSync2(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+function collectImportedTypes(root, moduleFile, moduleSource) {
+  const sourceFile = ts3.createSourceFile(
+    moduleFile,
+    moduleSource,
+    ts3.ScriptTarget.Latest,
+    true
+  );
+  const wanted = /* @__PURE__ */ new Map();
+  for (const statement of sourceFile.statements) {
+    if (!ts3.isImportDeclaration(statement)) {
+      continue;
+    }
+    const specifier = statement.moduleSpecifier.text;
+    const clause = statement.importClause;
+    const named = clause?.namedBindings;
+    if (named === void 0 || !ts3.isNamedImports(named)) {
+      continue;
+    }
+    for (const element of named.elements) {
+      const imported = (element.propertyName ?? element.name).text;
+      const list = wanted.get(specifier) ?? [];
+      if (!list.includes(imported)) {
+        list.push(imported);
+      }
+      wanted.set(specifier, list);
+    }
+  }
+  const declarations = [];
+  for (const [specifier, names] of wanted) {
+    const file = resolveImportedFile(root, moduleFile, specifier);
+    if (file === null) {
+      continue;
+    }
+    let importedSource;
+    try {
+      importedSource = readFileSync3(file, "utf8");
+    } catch {
+      continue;
+    }
+    const importedFile = ts3.createSourceFile(
+      file,
+      importedSource,
+      ts3.ScriptTarget.Latest,
+      true
+    );
+    for (const statement of importedFile.statements) {
+      if ((ts3.isTypeAliasDeclaration(statement) || ts3.isInterfaceDeclaration(statement)) && names.includes(statement.name.text)) {
+        declarations.push(
+          importedSource.slice(statement.getFullStart(), statement.end).trim()
+        );
+      }
+    }
+  }
+  return declarations.join("\n\n");
+}
+function buildPrompt(func, moduleSource, importSpecifier, testPath, sampleTest, importedTypes = "") {
   const span = sliceLines(moduleSource, func.startLine, func.endLine);
+  const types = importedTypes.trim().length === 0 ? "" : `
+Imported type declarations this module uses (reference these types exactly):
+
+\`\`\`ts
+${importedTypes.trim()}
+\`\`\`
+`;
   const sample = sampleTest === null ? "" : `
 Style sample, an existing test from this repository (follow its conventions):
 
@@ -681,6 +793,7 @@ Function under test: \`${func.name}\` (${func.kind}, exported, lines ${func.star
 \`\`\`ts
 ${span}
 \`\`\`
+${types}
 ${sample}
 Write one Vitest test file for that function.
 
@@ -792,6 +905,18 @@ function readSampleTest(root, override) {
     return null;
   }
 }
+var EMPTY_USAGE = {
+  promptTokens: 0,
+  completionTokens: 0,
+  totalTokens: 0
+};
+function addUsage(left, right) {
+  return {
+    promptTokens: left.promptTokens + right.promptTokens,
+    completionTokens: left.completionTokens + right.completionTokens,
+    totalTokens: left.totalTokens + right.totalTokens
+  };
+}
 async function generateTests(root, functions, options = {}) {
   const chat = options.chat ?? chatComplete;
   const sampleTest = options.sampleTest === void 0 ? readSampleTest(root, null) : options.sampleTest;
@@ -801,11 +926,7 @@ async function generateTests(root, functions, options = {}) {
   const runStarted = Date.now();
   const models = [];
   const usageByModel = {};
-  let usage = {
-    promptTokens: 0,
-    completionTokens: 0,
-    totalTokens: 0
-  };
+  let usage = { ...EMPTY_USAGE };
   for (const func of functions) {
     const testPath = testPaths.get(func.id) ?? generatedTestPath(func);
     const importSpecifier = importSpecifierFor(func, testPath);
@@ -820,12 +941,14 @@ async function generateTests(root, functions, options = {}) {
       });
       continue;
     }
+    const importedTypes = collectImportedTypes(root, func.file, moduleSource);
     let messages = buildPrompt(
       func,
       moduleSource,
       importSpecifier,
       testPath,
-      sampleTest
+      sampleTest,
+      importedTypes
     );
     let lastErrors = [];
     let done = false;
@@ -840,6 +963,23 @@ async function generateTests(root, functions, options = {}) {
           ...options.model === void 0 ? {} : { model: options.model }
         });
       } catch (error) {
+        if (error instanceof LlmError) {
+          if (error.usage !== void 0) {
+            const reported = error.model;
+            usage = addUsage(usage, error.usage);
+            if (reported !== void 0) {
+              if (!models.includes(reported)) {
+                models.push(reported);
+              }
+              usageByModel[reported] = addUsage(
+                usageByModel[reported] ?? EMPTY_USAGE,
+                error.usage
+              );
+            }
+          } else if (error.model !== void 0 && !models.includes(error.model)) {
+            models.push(error.model);
+          }
+        }
         failures.push({
           func,
           reason: "model",
@@ -847,24 +987,14 @@ async function generateTests(root, functions, options = {}) {
         });
         break;
       }
-      usage = {
-        promptTokens: usage.promptTokens + answer.usage.promptTokens,
-        completionTokens: usage.completionTokens + answer.usage.completionTokens,
-        totalTokens: usage.totalTokens + answer.usage.totalTokens
-      };
+      usage = addUsage(usage, answer.usage);
       if (!models.includes(answer.model)) {
         models.push(answer.model);
       }
-      const previous = usageByModel[answer.model] ?? {
-        promptTokens: 0,
-        completionTokens: 0,
-        totalTokens: 0
-      };
-      usageByModel[answer.model] = {
-        promptTokens: previous.promptTokens + answer.usage.promptTokens,
-        completionTokens: previous.completionTokens + answer.usage.completionTokens,
-        totalTokens: previous.totalTokens + answer.usage.totalTokens
-      };
+      usageByModel[answer.model] = addUsage(
+        usageByModel[answer.model] ?? EMPTY_USAGE,
+        answer.usage
+      );
       if (answer.finishReason === "length") {
         truncated = true;
         break;
@@ -1007,6 +1137,8 @@ function buildRunLogEntry(source, functionsMapped) {
     time: (/* @__PURE__ */ new Date()).toISOString(),
     model,
     tokens: source.usage.totalTokens,
+    promptTokens: source.usage.promptTokens,
+    completionTokens: source.usage.completionTokens,
     functionsMapped,
     testsGenerated: source.summary.generated,
     passingOnHead: source.summary.passOnHead,
@@ -1154,7 +1286,7 @@ function renderMarkdown(data) {
   lines.push("## Run details");
   lines.push("");
   const models = data.models.length > 0 ? data.models.map((model) => `\`${model}\``).join(", ") : "none";
-  lines.push(`- model: ${models}`);
+  lines.push(`- Model reported by the provider: ${models}`);
   lines.push(`- tokens: ${data.usage.totalTokens}`);
   lines.push(costLine(data));
   lines.push(`- duration: ${data.durationMs} ms`);

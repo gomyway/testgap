@@ -35,7 +35,7 @@ describe("applyDiscount", () => {
 
 ## Run details
 
-- model: \`accounts/fireworks/models/fixture-reported\`
+- Model reported by the provider: \`accounts/fireworks/models/fixture-reported\`
 - tokens: 1000
 - estimated cost: not estimated (Approximate public list price, USD per 1M tokens; verify against the provider's pricing page.)
 - duration: 1234 ms

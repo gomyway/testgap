@@ -732,9 +732,9 @@ describe("strict live runs", () => {
       const post = calls.find((entry) => entry.method === "POST");
       const body = JSON.parse(post?.body ?? "{}") as { body?: string };
       expect(body.body).toContain(
-        "model: `accounts/fireworks/models/provider-returned`",
+        "Model reported by the provider: `accounts/fireworks/models/provider-returned`",
       );
-      expect(body.body).not.toContain("model: `auto`");
+      expect(body.body).not.toContain("Model reported by the provider: `auto`");
       expect(body.body).not.toContain("(mocked)");
     },
     30_000,

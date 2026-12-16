@@ -4,15 +4,18 @@ Every TestGap run produces one JSON line summarising the model work and the
 outcome:
 
 ```json
-{"time":"2026-12-15T04:30:00Z","model":"accounts/fireworks/models/llama-v3p1-8b-instruct","tokens":988,"functionsMapped":2,"testsGenerated":2,"passingOnHead":4,"mutationScore":0.667,"droppedTests":0}
+{"time":"2026-12-15T04:30:00Z","model":"accounts/fireworks/models/llama-v3p1-8b-instruct","tokens":988,"promptTokens":612,"completionTokens":376,"functionsMapped":2,"testsGenerated":2,"passingOnHead":4,"mutationScore":0.667,"droppedTests":0}
 ```
 
 Fields:
 
 - `time` — when the run finished (ISO 8601).
-- `model` — the model id the responses named; `mocked` when a mocked run
-  produced no response; `null` when nothing ran.
+- `model` — the model the provider reported in its responses; `mocked` when
+  a mocked run produced no response; `null` when nothing ran. A provider-
+  reported model is kept even when no test survived or an attempt failed.
 - `tokens` — total tokens the responses reported, including repair attempts.
+- `promptTokens`, `completionTokens` — the prompt and completion token counts
+  the provider reported, including cut-off answers and failed attempts.
 - `functionsMapped` — changed functions the diff mapped.
 - `testsGenerated` — test files written and type-checked.
 - `passingOnHead` — tests that passed on the unchanged head.

@@ -2,7 +2,8 @@
  * One-line log of the model work in a run.
  *
  * Every run produces one JSON line naming the model the responses reported (or
- * `mocked` when no response did), the tokens they used, how many functions the
+ * `mocked` when no response did), the prompt, completion and total tokens they
+ * used — including cut-off answers and failed attempts — how many functions the
  * diff mapped, how many tests were generated, how many passed on the head
  * tree, the mutation score and how many tests were dropped.
  */
@@ -16,7 +17,11 @@ interface VerdictLike {
 export interface RunLogSource {
   /** Models the provider reported in its responses, in first-seen order. */
   readonly models: readonly string[];
-  readonly usage: { readonly totalTokens: number };
+  readonly usage: {
+    readonly promptTokens: number;
+    readonly completionTokens: number;
+    readonly totalTokens: number;
+  };
   readonly summary: {
     readonly generated: number;
     readonly passOnHead: number;
@@ -33,6 +38,13 @@ export interface RunLogEntry {
   readonly time: string;
   readonly model: string | null;
   readonly tokens: number;
+  /** Prompt tokens the provider reported, including cut-off and failed calls. */
+  readonly promptTokens: number;
+  /**
+   * Completion tokens the provider reported, including cut-off and failed
+   * calls.
+   */
+  readonly completionTokens: number;
   readonly functionsMapped: number;
   readonly testsGenerated: number;
   readonly passingOnHead: number;
@@ -66,6 +78,8 @@ export function buildRunLogEntry(
     time: new Date().toISOString(),
     model,
     tokens: source.usage.totalTokens,
+    promptTokens: source.usage.promptTokens,
+    completionTokens: source.usage.completionTokens,
     functionsMapped,
     testsGenerated: source.summary.generated,
     passingOnHead: source.summary.passOnHead,

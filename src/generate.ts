@@ -2,8 +2,9 @@
  * Generates a Vitest test file for each untested changed function.
  *
  * For every function the pipeline sends a prompt containing the module source,
- * the function's span, one existing test as a style sample and the import
- * specifier the generated file must use. The model output is stripped of
+ * the function's span, the type and interface declarations the module imports
+ * (so generated tests stop failing on imported types), one existing test as a
+ * style sample and the import specifier the generated file must use. The model output is stripped of
  * markdown fences, written under `.testgap/` and type-checked with
  * `tsc --noEmit`; one repair retry feeds the compiler errors back to the
  * model. Files that still fail are removed and reported.
@@ -16,11 +17,11 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join, relative, sep } from "node:path";
+import { dirname, extname, join, relative, sep } from "node:path";
 import * as ts from "typescript";
 import type { ChangedFunction } from "./functions.js";
 import type { ChatMessage, ChatOptions, LlmResult, LlmUsage } from "./llm.js";
-import { chatComplete } from "./llm.js";
+import { chatComplete, LlmError } from "./llm.js";
 import { maxTokens } from "./config.js";
 import { findTestFiles } from "./untested.js";
 
@@ -141,6 +142,129 @@ function truncate(source: string, maxLines: number): string {
   return lines.length > maxLines ? `${head}\n... (truncated)` : head;
 }
 
+/** Extensions tried when resolving a relative import to a file on disk. */
+const MODULE_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts"] as const;
+
+/** Source extensions a NodeNext-style `.js`/`.mjs`/`.cjs` import maps to. */
+const JS_IMPORT_SOURCE: Readonly<Record<string, readonly string[]>> = {
+  ".js": [".ts", ".tsx"],
+  ".mjs": [".mts"],
+  ".cjs": [".cts"],
+};
+
+/**
+ * Resolves a relative import specifier to a repository file, or null.
+ *
+ * Bare package and builtin specifiers are never followed: only files of the
+ * analysed repository are reachable without its dependencies installed. A
+ * NodeNext-style `.js` specifier resolves to its `.ts` source, the way the
+ * compiler resolves it.
+ */
+function resolveImportedFile(
+  root: string,
+  fromFile: string,
+  specifier: string,
+): string | null {
+  if (!specifier.startsWith(".")) {
+    return null;
+  }
+  const base = join(root, dirname(fromFile), specifier);
+  const candidates: string[] = [];
+  const mapped = JS_IMPORT_SOURCE[extname(specifier)];
+  if (mapped !== undefined) {
+    const stem = base.slice(0, base.length - extname(specifier).length);
+    for (const extension of mapped) {
+      candidates.push(`${stem}${extension}`);
+    }
+  }
+  for (const extension of MODULE_EXTENSIONS) {
+    candidates.push(`${base}${extension}`);
+    candidates.push(join(base, `index${extension}`));
+  }
+  candidates.push(base);
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+/**
+ * The full text of every type alias and interface declaration the module
+ * imports, resolved from the module's own imports.
+ *
+ * Only declarations are included: values the test could import stay out, since
+ * the module source already tells the model what the module exports. Types
+ * imported from outside the repository are not resolvable and are skipped.
+ */
+export function collectImportedTypes(
+  root: string,
+  moduleFile: string,
+  moduleSource: string,
+): string {
+  const sourceFile = ts.createSourceFile(
+    moduleFile,
+    moduleSource,
+    ts.ScriptTarget.Latest,
+    true,
+  );
+  const wanted = new Map<string, string[]>();
+  for (const statement of sourceFile.statements) {
+    if (!ts.isImportDeclaration(statement)) {
+      continue;
+    }
+    const specifier = (statement.moduleSpecifier as ts.StringLiteral).text;
+    const clause = statement.importClause;
+    const named = clause?.namedBindings;
+    if (named === undefined || !ts.isNamedImports(named)) {
+      continue;
+    }
+    for (const element of named.elements) {
+      // `import { X as Input }` exports `X` but binds `Input`; the declaration
+      // to resolve is the exported name.
+      const imported = (element.propertyName ?? element.name).text;
+      const list = wanted.get(specifier) ?? [];
+      if (!list.includes(imported)) {
+        list.push(imported);
+      }
+      wanted.set(specifier, list);
+    }
+  }
+
+  const declarations: string[] = [];
+  for (const [specifier, names] of wanted) {
+    const file = resolveImportedFile(root, moduleFile, specifier);
+    if (file === null) {
+      continue;
+    }
+    let importedSource: string;
+    try {
+      importedSource = readFileSync(file, "utf8");
+    } catch {
+      continue;
+    }
+    const importedFile = ts.createSourceFile(
+      file,
+      importedSource,
+      ts.ScriptTarget.Latest,
+      true,
+    );
+    for (const statement of importedFile.statements) {
+      if (
+        (ts.isTypeAliasDeclaration(statement) ||
+          ts.isInterfaceDeclaration(statement)) &&
+        names.includes(statement.name.text)
+      ) {
+        declarations.push(
+          importedSource.slice(statement.getFullStart(), statement.end).trim(),
+        );
+      }
+    }
+  }
+  return declarations.join("\n\n");
+}
+
 /**
  * Builds the prompt messages for one function.
  *
@@ -152,8 +276,19 @@ export function buildPrompt(
   importSpecifier: string,
   testPath: string,
   sampleTest: string | null,
+  importedTypes = "",
 ): readonly ChatMessage[] {
   const span = sliceLines(moduleSource, func.startLine, func.endLine);
+  const types =
+    importedTypes.trim().length === 0
+      ? ""
+      : `
+Imported type declarations this module uses (reference these types exactly):
+
+\`\`\`ts
+${importedTypes.trim()}
+\`\`\`
+`;
   const sample = sampleTest === null ? "" : `
 Style sample, an existing test from this repository (follow its conventions):
 
@@ -183,6 +318,7 @@ Function under test: \`${func.name}\` (${func.kind}, exported, lines ${func.star
 \`\`\`ts
 ${span}
 \`\`\`
+${types}
 ${sample}
 Write one Vitest test file for that function.
 
@@ -338,6 +474,20 @@ function readSampleTest(root: string, override: string | null): string | null {
   }
 }
 
+const EMPTY_USAGE: LlmUsage = {
+  promptTokens: 0,
+  completionTokens: 0,
+  totalTokens: 0,
+};
+
+function addUsage(left: LlmUsage, right: LlmUsage): LlmUsage {
+  return {
+    promptTokens: left.promptTokens + right.promptTokens,
+    completionTokens: left.completionTokens + right.completionTokens,
+    totalTokens: left.totalTokens + right.totalTokens,
+  };
+}
+
 /**
  * Generates, type-checks and writes one test file per function.
  *
@@ -361,11 +511,7 @@ export async function generateTests(
   const runStarted = Date.now();
   const models: string[] = [];
   const usageByModel: Record<string, LlmUsage> = {};
-  let usage: LlmUsage = {
-    promptTokens: 0,
-    completionTokens: 0,
-    totalTokens: 0,
-  };
+  let usage: LlmUsage = { ...EMPTY_USAGE };
 
   for (const func of functions) {
     const testPath = testPaths.get(func.id) ?? generatedTestPath(func);
@@ -383,12 +529,14 @@ export async function generateTests(
       continue;
     }
 
+    const importedTypes = collectImportedTypes(root, func.file, moduleSource);
     let messages: readonly ChatMessage[] = buildPrompt(
       func,
       moduleSource,
       importSpecifier,
       testPath,
       sampleTest,
+      importedTypes,
     );
 
     let lastErrors: string[] = [];
@@ -404,6 +552,26 @@ export async function generateTests(
           ...(options.model === undefined ? {} : { model: options.model }),
         });
       } catch (error) {
+        // A failed attempt (for example an empty answer cut off at the token
+        // budget) can still carry the model and token usage the provider
+        // reported; keep them so the run log never loses provider counts.
+        if (error instanceof LlmError) {
+          if (error.usage !== undefined) {
+            const reported = error.model;
+            usage = addUsage(usage, error.usage);
+            if (reported !== undefined) {
+              if (!models.includes(reported)) {
+                models.push(reported);
+              }
+              usageByModel[reported] = addUsage(
+                usageByModel[reported] ?? EMPTY_USAGE,
+                error.usage,
+              );
+            }
+          } else if (error.model !== undefined && !models.includes(error.model)) {
+            models.push(error.model);
+          }
+        }
         failures.push({
           func,
           reason: "model",
@@ -411,25 +579,14 @@ export async function generateTests(
         });
         break;
       }
-      usage = {
-        promptTokens: usage.promptTokens + answer.usage.promptTokens,
-        completionTokens: usage.completionTokens + answer.usage.completionTokens,
-        totalTokens: usage.totalTokens + answer.usage.totalTokens,
-      };
+      usage = addUsage(usage, answer.usage);
       if (!models.includes(answer.model)) {
         models.push(answer.model);
       }
-      const previous = usageByModel[answer.model] ?? {
-        promptTokens: 0,
-        completionTokens: 0,
-        totalTokens: 0,
-      };
-      usageByModel[answer.model] = {
-        promptTokens: previous.promptTokens + answer.usage.promptTokens,
-        completionTokens:
-          previous.completionTokens + answer.usage.completionTokens,
-        totalTokens: previous.totalTokens + answer.usage.totalTokens,
-      };
+      usageByModel[answer.model] = addUsage(
+        usageByModel[answer.model] ?? EMPTY_USAGE,
+        answer.usage,
+      );
 
       if (answer.finishReason === "length") {
         // The output was cut off at the token budget even after the transport

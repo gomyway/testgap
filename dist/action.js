@@ -129,7 +129,7 @@ function renderMarkdown(data) {
   lines.push("## Run details");
   lines.push("");
   const models = data.models.length > 0 ? data.models.map((model) => `\`${model}\``).join(", ") : "none";
-  lines.push(`- model: ${models}`);
+  lines.push(`- Model reported by the provider: ${models}`);
   lines.push(`- tokens: ${data.usage.totalTokens}`);
   lines.push(costLine(data));
   lines.push(`- duration: ${data.durationMs} ms`);

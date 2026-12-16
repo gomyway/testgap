@@ -143,7 +143,7 @@ describe("renderMarkdown", () => {
     const markdown = renderMarkdown(DATA);
 
     expect(markdown).toContain(
-      "- model: `accounts/fireworks/models/fixture-reported`",
+      "- Model reported by the provider: `accounts/fireworks/models/fixture-reported`",
     );
     expect(markdown).not.toContain("llama-v3p1-8b-instruct");
     expect(markdown).toContain("- tokens: 1000");

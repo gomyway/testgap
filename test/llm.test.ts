@@ -215,6 +215,109 @@ describe("chatComplete", () => {
     expect(result.finishReason).toBe("length");
   });
 
+  it("logs the cut-off retry and caps the raised budget", async () => {
+    const budgets: number[] = [];
+    const logged: string[] = [];
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        max_tokens: number;
+      };
+      budgets.push(body.max_tokens);
+      return budgets.length === 1
+        ? jsonResponse({
+            model: RESPONSE_BODY.model,
+            choices: [
+              { message: { role: "assistant", content: "import {" }, finish_reason: "length" },
+            ],
+          })
+        : jsonResponse({
+            model: RESPONSE_BODY.model,
+            choices: [
+              { message: { role: "assistant", content: "import { it } from 'vitest';" }, finish_reason: "stop" },
+            ],
+          });
+    });
+
+    const result = await chatComplete({
+      messages,
+      maxTokens: 20_000,
+      fetchImpl: asFetch(fetchMock),
+      sleep: async () => {},
+      log: (line) => logged.push(line),
+    });
+
+    // 20 000 doubled would be 40 000; the cap keeps it at 32 768.
+    expect(budgets).toEqual([20_000, 32_768]);
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toContain("finish_reason: length");
+    expect(logged[0]).toContain("max_tokens=32768");
+    expect(result.finishReason).toBe("stop");
+  });
+
+  it("does not raise the budget past the cap when it is already there", async () => {
+    const budgets: number[] = [];
+    const logged: string[] = [];
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        max_tokens: number;
+      };
+      budgets.push(body.max_tokens);
+      return jsonResponse({
+        model: RESPONSE_BODY.model,
+        choices: [
+          { message: { role: "assistant", content: "import { it } from 'vitest';" }, finish_reason: "length" },
+        ],
+      });
+    });
+
+    const result = await chatComplete({
+      messages,
+      maxTokens: 32_768,
+      fetchImpl: asFetch(fetchMock),
+      sleep: async () => {},
+      log: (line) => logged.push(line),
+    });
+
+    expect(budgets).toEqual([32_768]);
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toContain("cap");
+    expect(result.finishReason).toBe("length");
+  });
+
+  it("keeps the provider usage and model on a failed cut-off attempt", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        model: RESPONSE_BODY.model,
+        choices: [
+          { message: { role: "assistant", content: "" }, finish_reason: "length" },
+        ],
+        usage: { prompt_tokens: 5, completion_tokens: 2048, total_tokens: 2053 },
+      }),
+    );
+
+    let failure: unknown;
+    try {
+      await chatComplete({
+        messages,
+        maxTokens: 1024,
+        fetchImpl: asFetch(fetchMock),
+        sleep: async () => {},
+        log: () => {},
+      });
+    } catch (error) {
+      failure = error;
+    }
+
+    expect(failure).toBeInstanceOf(LlmError);
+    expect((failure as LlmError).usage).toEqual({
+      promptTokens: 5,
+      completionTokens: 2048,
+      totalTokens: 2053,
+    });
+    expect((failure as LlmError).model).toBe(RESPONSE_BODY.model);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it("does not retry a 400", async () => {
     const fetchMock = vi.fn(async () => jsonResponse({ error: "bad" }, 400));
 

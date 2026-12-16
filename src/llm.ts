@@ -65,16 +65,37 @@ export interface ChatOptions {
   readonly maxRetries?: number;
   /** Overrides the backoff delay; used by tests. */
   readonly sleep?: (ms: number) => Promise<void>;
+  /**
+   * Receives one line whenever a cut-off answer (finish_reason length) is
+   * retried or cannot be raised further. Defaults to stderr.
+   */
+  readonly log?: (line: string) => void;
+}
+
+/** Details a failed attempt can still carry from the provider response. */
+export interface LlmErrorDetails {
+  readonly usage?: LlmUsage;
+  readonly model?: string;
 }
 
 /** A failed completion request. */
 export class LlmError extends Error {
   readonly status: number | null;
+  /** Usage the provider reported for the failed attempt, when it did. */
+  readonly usage?: LlmUsage | undefined;
+  /** Model the provider reported for the failed attempt, when it did. */
+  readonly model?: string | undefined;
 
-  constructor(message: string, status: number | null) {
+  constructor(
+    message: string,
+    status: number | null,
+    details?: LlmErrorDetails,
+  ) {
     super(message);
     this.name = "LlmError";
     this.status = status;
+    this.usage = details?.usage;
+    this.model = details?.model;
   }
 }
 
@@ -83,6 +104,8 @@ export const DEFAULT_BASE_URL = "https://api.fireworks.ai/inference/v1";
 
 const BASE_BACKOFF_MS = 250;
 const MAX_BACKOFF_MS = 4_000;
+/** Largest budget a cut-off retry may raise max_tokens to. */
+export const MAX_TOKENS_CAP = 32_768;
 
 /** Whether a key is present. Never returns or logs the key itself. */
 export function hasApiKey(): boolean {
@@ -142,6 +165,7 @@ export async function chatComplete(options: ChatOptions): Promise<LlmResult> {
   const sleep =
     options.sleep ??
     ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const log = options.log ?? ((line: string) => process.stderr.write(`${line}\n`));
 
   let currentMaxTokens = options.maxTokens ?? 256;
   let lengthRetried = false;
@@ -181,10 +205,19 @@ export async function chatComplete(options: ChatOptions): Promise<LlmResult> {
         options.allowEmptyText !== true
       ) {
         // Output was cut off at the budget (reasoning tokens can consume part
-        // of it): retry once with double the budget.
-        lengthRetried = true;
-        currentMaxTokens *= 2;
-        continue;
+        // of it): retry once with a larger budget, capped.
+        const raised = Math.min(currentMaxTokens * 2, MAX_TOKENS_CAP);
+        if (raised > currentMaxTokens) {
+          lengthRetried = true;
+          log(
+            `model answer cut off at the token budget (finish_reason: length); retrying once with max_tokens=${raised}`,
+          );
+          currentMaxTokens = raised;
+          continue;
+        }
+        log(
+          `model answer cut off at the token budget (finish_reason: length); max_tokens is already at the cap (${MAX_TOKENS_CAP})`,
+        );
       }
       if (text.trim().length === 0 && options.allowEmptyText !== true) {
         throw new LlmError(
@@ -192,6 +225,7 @@ export async function chatComplete(options: ChatOptions): Promise<LlmResult> {
             finishReason ?? "none"
           })`,
           response.status,
+          { usage: readUsage(data), model: data.model ?? model },
         );
       }
       return {
