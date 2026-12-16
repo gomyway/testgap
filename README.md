@@ -234,6 +234,11 @@ To run live instead, put your own key in the environment (`export
 FIREWORKS_API_KEY` from your shell) and run the CLI or the Action; no key is
 ever stored in this repository or in the page.
 
+Live pull request runs are pending: the comments on the demo pull requests so
+far came from runs that generated no tests, so no live PR comment is linked
+here. Live runs take an explicit model and fail when a model call errors or no
+tests are generated.
+
 ## How it was built
 
 Written by Claude Code through Fireworks Nexus, using `nexus claude` on the
