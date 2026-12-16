@@ -1,0 +1,293 @@
+testgap	Set up job	﻿2026-12-16T08:48:01.5697050Z Current runner version: '2.338.2'
+testgap	Set up job	2026-12-16T08:48:01.5723452Z ##[group]Runner Image Provisioner
+testgap	Set up job	2026-12-16T08:48:01.5724411Z Hosted Compute Agent
+testgap	Set up job	2026-12-16T08:48:01.5725070Z Version: 20261111.635
+testgap	Set up job	2026-12-16T08:48:01.5725771Z Commit: <redacted>
+testgap	Set up job	2026-12-16T08:48:01.5726529Z Build Date: 2026-11-11T01:49:01Z
+testgap	Set up job	2026-12-16T08:48:01.5727254Z Worker ID: <redacted>
+testgap	Set up job	2026-12-16T08:48:01.5728029Z Region: <redacted>
+testgap	Set up job	2026-12-16T08:48:01.5728593Z Cloud: Azure
+testgap	Set up job	2026-12-16T08:48:01.5729595Z ##[endgroup]
+testgap	Set up job	2026-12-16T08:48:01.5731164Z ##[group]Operating System
+testgap	Set up job	2026-12-16T08:48:01.5731936Z Ubuntu
+testgap	Set up job	2026-12-16T08:48:01.5732507Z 26.04.1
+testgap	Set up job	2026-12-16T08:48:01.5733035Z LTS
+testgap	Set up job	2026-12-16T08:48:01.5733623Z ##[endgroup]
+testgap	Set up job	2026-12-16T08:48:01.5734220Z ##[group]Runner Image
+testgap	Set up job	2026-12-16T08:48:01.5735291Z Image: ubuntu-26.04
+testgap	Set up job	2026-12-16T08:48:01.5735919Z Version: 20261129.15.1
+testgap	Set up job	2026-12-16T08:48:01.5737043Z Included Software: https://github.com/actions/runner-images/blob/ubuntu26/20261129.15/images/ubuntu/Ubuntu2604-Readme.md
+testgap	Set up job	2026-12-16T08:48:01.5739013Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu26%2F20261129.15
+testgap	Set up job	2026-12-16T08:48:01.5740079Z ##[endgroup]
+testgap	Set up job	2026-12-16T08:48:01.5741351Z ##[group]GITHUB_TOKEN Permissions
+testgap	Set up job	2026-12-16T08:48:01.5743515Z Contents: read
+testgap	Set up job	2026-12-16T08:48:01.5744210Z Metadata: read
+testgap	Set up job	2026-12-16T08:48:01.5744918Z PullRequests: write
+testgap	Set up job	2026-12-16T08:48:01.5745507Z ##[endgroup]
+testgap	Set up job	2026-12-16T08:48:01.5749088Z Cache mode: write
+testgap	Set up job	2026-12-16T08:48:01.5750137Z Prepare workflow directory
+testgap	Set up job	2026-12-16T08:48:01.6083251Z Prepare all required actions
+testgap	Set up job	2026-12-16T08:48:01.6153664Z Getting action download info
+testgap	Set up job	2026-12-16T08:48:01.8984738Z Download action repository 'actions/checkout@v4' (SHA:11d5960a326750d5838078e36cf38b85af677262)
+testgap	Set up job	2026-12-16T08:48:01.9900804Z Download action repository 'gomyway/testgap@public-main' (SHA:7e68660ed2ef4b4652d20097a0df90a6da0ad754)
+testgap	Set up job	2026-12-16T08:48:02.2918215Z Complete job name: testgap
+testgap	Run actions/checkout@v4	﻿2026-12-16T08:48:02.3826902Z ##[group]Run actions/checkout@v4
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.3827819Z with:
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.3828258Z   fetch-depth: 0
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.3828887Z   persist-credentials: false
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.3829438Z   repository: gomyway/testgap-demo
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.3833210Z   token: ***
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.3833648Z   ssh-strict: true
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.3834084Z   ssh-user: git
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.3834503Z   clean: true
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.3834948Z   sparse-checkout-cone-mode: true
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.3835483Z   fetch-tags: false
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.3835931Z   show-progress: true
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.3836376Z   lfs: false
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.3836787Z   submodules: false
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.3837235Z   set-safe-directory: true
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.3837740Z   allow-unsafe-pr-checkout: false
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.3838522Z ##[endgroup]
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.6513189Z Syncing repository: gomyway/testgap-demo
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.6516227Z ##[group]Getting Git version info
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.6517661Z Working directory is './'
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.6522692Z [command]git version
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.6578350Z git version 2.56.1
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.6604249Z ##[endgroup]
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.6620146Z Temporarily overriding HOME='<runner-temp>' before making global git config changes
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.6622570Z Adding repository directory to the temporary git global config as a safe directory
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.6625416Z [command]git config --global --add safe.directory ./
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.6696001Z Deleting the contents of './'
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.6702678Z ##[group]Initializing the repository
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.6706835Z [command]git init ./
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.6809426Z hint: Using 'master' as the name for the initial branch. This default branch name
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.6811344Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.6813541Z hint: to use in all of your new repositories, which will suppress this warning,
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.6814972Z hint: call:
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.6815800Z hint:
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.6816788Z hint: 	git config --global init.defaultBranch <name>
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.6818001Z hint:
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.6819312Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.6821170Z hint: 'development'. The just-created branch can be renamed via this command:
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.6822669Z hint:
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.6823587Z hint: 	git branch -m <name>
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.6824621Z hint:
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.6825862Z hint: Disable this message with "git config set advice.defaultBranchName false"
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.6828058Z Initialized empty Git repository in ./.git/
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.6833386Z [command]git remote add origin https://github.com/gomyway/testgap-demo
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.6899296Z ##[endgroup]
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.6900642Z ##[group]Disabling automatic garbage collection
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.6907353Z [command]git config --local gc.auto 0
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.6946078Z ##[endgroup]
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.6948065Z ##[group]Setting up auth
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.6954771Z [command]git config --local --name-only --get-regexp core\.sshCommand
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.6997749Z [command]git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.7475040Z [command]git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.7536626Z [command]git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.7798248Z [command]git config --local --name-only --get-regexp ^includeIf\.gitdir:
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.7835790Z [command]git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.8112556Z [command]git config --local http.https://github.com/.extraheader AUTHORIZATION: basic ***
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.8153916Z ##[endgroup]
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.8155240Z ##[group]Fetching the repository
+testgap	Run actions/checkout@v4	2026-12-16T08:48:02.8163693Z [command]git -c protocol.version=2 fetch --prune --no-recurse-submodules origin +refs/heads/*:refs/remotes/origin/* +refs/tags/*:refs/tags/*
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.0493937Z From https://github.com/gomyway/testgap-demo
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.0496053Z  * [new branch]      demo-pr-1  -> origin/demo-pr-1
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.0497559Z  * [new branch]      demo-pr-2  -> origin/demo-pr-2
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.0499074Z  * [new branch]      demo-pr-3  -> origin/demo-pr-3
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.0500345Z  * [new branch]      main       -> origin/main
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.0510396Z [command]git branch --list --remote origin/main
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.0541446Z   origin/main
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.0553037Z [command]git rev-parse refs/remotes/origin/main
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.0577801Z 36177c0b84239f527f4a1c3daf5176b7f47cf618
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.0583464Z ##[endgroup]
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.0584845Z ##[group]Determining the checkout info
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.0585957Z ##[endgroup]
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.0591578Z [command]git sparse-checkout disable
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.0652970Z [command]git config --local --unset-all extensions.worktreeConfig
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.0686733Z ##[group]Checking out the ref
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.0688873Z [command]git checkout --progress --force -B main refs/remotes/origin/main
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.0764316Z Switched to a new branch 'main'
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.0768990Z branch 'main' set up to track 'origin/main'.
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.0776750Z ##[endgroup]
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.0825899Z [command]git log -1 --format=%H
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.0852925Z 36177c0b84239f527f4a1c3daf5176b7f47cf618
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.0863202Z ##[group]Removing auth
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.0867890Z [command]git config --local --name-only --get-regexp core\.sshCommand
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.0900634Z [command]git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.1173189Z [command]git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.1197076Z http.https://github.com/.extraheader
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.1205027Z [command]git config --local --unset-all http.https://github.com/.extraheader
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.1238829Z [command]git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.1504377Z [command]git config --local --name-only --get-regexp ^includeIf\.gitdir:
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.1536487Z [command]git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.1804151Z ##[endgroup]
+testgap	Run case "$PR_NUMBER" in	﻿2026-12-16T08:48:03.2134192Z ##[group]Run case "$PR_NUMBER" in
+testgap	Run case "$PR_NUMBER" in	2026-12-16T08:48:03.2135163Z [36;1mcase "$PR_NUMBER" in[0m
+testgap	Run case "$PR_NUMBER" in	2026-12-16T08:48:03.2135858Z [36;1m  ''|*[!0-9]*)[0m
+testgap	Run case "$PR_NUMBER" in	2026-12-16T08:48:03.2136685Z [36;1m    echo "pr must be a positive decimal number" >&2[0m
+testgap	Run case "$PR_NUMBER" in	2026-12-16T08:48:03.2137680Z [36;1m    exit 1[0m
+testgap	Run case "$PR_NUMBER" in	2026-12-16T08:48:03.2138223Z [36;1m    ;;[0m
+testgap	Run case "$PR_NUMBER" in	2026-12-16T08:48:03.2139001Z [36;1mesac[0m
+testgap	Run case "$PR_NUMBER" in	2026-12-16T08:48:03.2139596Z [36;1mif [ "$PR_NUMBER" -le 0 ]; then[0m
+testgap	Run case "$PR_NUMBER" in	2026-12-16T08:48:03.2140593Z [36;1m  echo "pr must be a positive decimal number" >&2[0m
+testgap	Run case "$PR_NUMBER" in	2026-12-16T08:48:03.2141563Z [36;1m  exit 1[0m
+testgap	Run case "$PR_NUMBER" in	2026-12-16T08:48:03.2142078Z [36;1mfi[0m
+testgap	Run case "$PR_NUMBER" in	2026-12-16T08:48:03.2143130Z [36;1mresponse=$(gh pr view "$PR_NUMBER" --json baseRefOid,headRefOid,headRefName)[0m
+testgap	Run case "$PR_NUMBER" in	2026-12-16T08:48:03.2144714Z [36;1mbase=$(printf '%s' "$response" | jq -r '.baseRefOid')[0m
+testgap	Run case "$PR_NUMBER" in	2026-12-16T08:48:03.2145957Z [36;1mhead=$(printf '%s' "$response" | jq -r '.headRefOid')[0m
+testgap	Run case "$PR_NUMBER" in	2026-12-16T08:48:03.2147235Z [36;1mbranch=$(printf '%s' "$response" | jq -r '.headRefName')[0m
+testgap	Run case "$PR_NUMBER" in	2026-12-16T08:48:03.2148351Z [36;1mcase "$base" in[0m
+testgap	Run case "$PR_NUMBER" in	2026-12-16T08:48:03.2149531Z [36;1m  *[!0-9a-f]* | '') echo "base is not a full commit SHA" >&2; exit 1 ;;[0m
+testgap	Run case "$PR_NUMBER" in	2026-12-16T08:48:03.2150639Z [36;1mesac[0m
+testgap	Run case "$PR_NUMBER" in	2026-12-16T08:48:03.2151158Z [36;1mcase "$head" in[0m
+testgap	Run case "$PR_NUMBER" in	2026-12-16T08:48:03.2152100Z [36;1m  *[!0-9a-f]* | '') echo "head is not a full commit SHA" >&2; exit 1 ;;[0m
+testgap	Run case "$PR_NUMBER" in	2026-12-16T08:48:03.2153231Z [36;1mesac[0m
+testgap	Run case "$PR_NUMBER" in	2026-12-16T08:48:03.2153941Z [36;1mif [ "${#base}" -ne 40 ] || [ "${#head}" -ne 40 ]; then[0m
+testgap	Run case "$PR_NUMBER" in	2026-12-16T08:48:03.2155285Z [36;1m  echo "base and head must be full 40-character commit SHAs" >&2[0m
+testgap	Run case "$PR_NUMBER" in	2026-12-16T08:48:03.2156436Z [36;1m  exit 1[0m
+testgap	Run case "$PR_NUMBER" in	2026-12-16T08:48:03.2156952Z [36;1mfi[0m
+testgap	Run case "$PR_NUMBER" in	2026-12-16T08:48:03.2157453Z [36;1mcase "$branch" in[0m
+testgap	Run case "$PR_NUMBER" in	2026-12-16T08:48:03.2158302Z [36;1m  demo-pr-3) mock=mocks/pr-3-responses.json ;;[0m
+testgap	Run case "$PR_NUMBER" in	2026-12-16T08:48:03.2159664Z [36;1m  *) mock=mocks/pr-2-responses.json ;;[0m
+testgap	Run case "$PR_NUMBER" in	2026-12-16T08:48:03.2160549Z [36;1mesac[0m
+testgap	Run case "$PR_NUMBER" in	2026-12-16T08:48:03.2161096Z [36;1mmock_copy=$(mktemp)[0m
+testgap	Run case "$PR_NUMBER" in	2026-12-16T08:48:03.2161810Z [36;1mcp "$mock" "$mock_copy"[0m
+testgap	Run case "$PR_NUMBER" in	2026-12-16T08:48:03.2162634Z [36;1mecho "base=$base" >> "$GITHUB_OUTPUT"[0m
+testgap	Run case "$PR_NUMBER" in	2026-12-16T08:48:03.2163609Z [36;1mecho "head=$head" >> "$GITHUB_OUTPUT"[0m
+testgap	Run case "$PR_NUMBER" in	2026-12-16T08:48:03.2164621Z [36;1mecho "mock=$mock_copy" >> "$GITHUB_OUTPUT"[0m
+testgap	Run case "$PR_NUMBER" in	2026-12-16T08:48:03.2202016Z shell: bash -e {0}
+testgap	Run case "$PR_NUMBER" in	2026-12-16T08:48:03.2202755Z env:
+testgap	Run case "$PR_NUMBER" in	2026-12-16T08:48:03.2212757Z   PR_NUMBER: 3
+testgap	Run case "$PR_NUMBER" in	2026-12-16T08:48:03.2213268Z ##[endgroup]
+testgap	Run actions/checkout@v4	﻿2026-12-16T08:48:03.7158206Z ##[group]Run actions/checkout@v4
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.7159750Z with:
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.7160686Z   ref: 3d6c8630bd1b084adaae60a0020d01f6bf9a51f3
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.7161702Z   fetch-depth: 0
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.7162582Z   persist-credentials: false
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.7163547Z   repository: gomyway/testgap-demo
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.7167241Z   token: ***
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.7168114Z   ssh-strict: true
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.7169217Z   ssh-user: git
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.7170088Z   clean: true
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.7170967Z   sparse-checkout-cone-mode: true
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.7171923Z   fetch-tags: false
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.7172789Z   show-progress: true
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.7173672Z   lfs: false
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.7174502Z   submodules: false
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.7175385Z   set-safe-directory: true
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.7176308Z   allow-unsafe-pr-checkout: false
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.7177220Z ##[endgroup]
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.8040776Z Syncing repository: gomyway/testgap-demo
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.8044007Z ##[group]Getting Git version info
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.8046696Z Working directory is './'
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.8086956Z [command]git version
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.8138125Z git version 2.56.1
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.8162063Z ##[endgroup]
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.8187088Z Temporarily overriding HOME='<runner-temp>' before making global git config changes
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.8190782Z Adding repository directory to the temporary git global config as a safe directory
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.8195558Z [command]git config --global --add safe.directory ./
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.8245516Z [command]git config --local --get remote.origin.url
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.8272339Z https://github.com/gomyway/testgap-demo
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.8287857Z ##[group]Removing previously created refs, to avoid conflicts
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.8293317Z [command]git rev-parse --symbolic-full-name --verify --quiet HEAD
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.8319766Z refs/heads/main
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.8329474Z [command]git checkout --detach
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.8373891Z HEAD is now at 36177c0 Add an explicit model input to the demo workflow
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.8426826Z [command]git branch --delete --force main
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.8456106Z Deleted branch main (was 36177c0).
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.8464113Z ##[endgroup]
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.8465558Z [command]git submodule status
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.8819973Z ##[group]Cleaning the repository
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.8834095Z [command]git clean -ffdx
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.8865759Z [command]git reset --hard HEAD
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.8909150Z HEAD is now at 36177c0 Add an explicit model input to the demo workflow
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.8916606Z ##[endgroup]
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.8919320Z ##[group]Disabling automatic garbage collection
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.8922702Z [command]git config --local gc.auto 0
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.8958098Z ##[endgroup]
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.8960967Z ##[group]Setting up auth
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.8977758Z [command]git config --local --name-only --get-regexp core\.sshCommand
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.9002768Z [command]git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.9317557Z [command]git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.9355414Z [command]git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.9647500Z [command]git config --local --name-only --get-regexp ^includeIf\.gitdir:
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.9689497Z [command]git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+testgap	Run actions/checkout@v4	2026-12-16T08:48:03.9997941Z [command]git config --local http.https://github.com/.extraheader AUTHORIZATION: basic ***
+testgap	Run actions/checkout@v4	2026-12-16T08:48:04.0036002Z ##[endgroup]
+testgap	Run actions/checkout@v4	2026-12-16T08:48:04.0037421Z ##[group]Fetching the repository
+testgap	Run actions/checkout@v4	2026-12-16T08:48:04.0045341Z [command]git -c protocol.version=2 fetch --prune --no-recurse-submodules origin +refs/heads/*:refs/remotes/origin/* +refs/tags/*:refs/tags/*
+testgap	Run actions/checkout@v4	2026-12-16T08:48:04.1523442Z [command]git rev-parse --verify --quiet 3d6c8630bd1b084adaae60a0020d01f6bf9a51f3^{object}
+testgap	Run actions/checkout@v4	2026-12-16T08:48:04.1556850Z 3d6c8630bd1b084adaae60a0020d01f6bf9a51f3
+testgap	Run actions/checkout@v4	2026-12-16T08:48:04.1563494Z ##[endgroup]
+testgap	Run actions/checkout@v4	2026-12-16T08:48:04.1565818Z ##[group]Determining the checkout info
+testgap	Run actions/checkout@v4	2026-12-16T08:48:04.1568242Z ##[endgroup]
+testgap	Run actions/checkout@v4	2026-12-16T08:48:04.1569677Z [command]git sparse-checkout disable
+testgap	Run actions/checkout@v4	2026-12-16T08:48:04.1617721Z [command]git config --local --unset-all extensions.worktreeConfig
+testgap	Run actions/checkout@v4	2026-12-16T08:48:04.1650599Z ##[group]Checking out the ref
+testgap	Run actions/checkout@v4	2026-12-16T08:48:04.1653741Z [command]git checkout --progress --force 3d6c8630bd1b084adaae60a0020d01f6bf9a51f3
+testgap	Run actions/checkout@v4	2026-12-16T08:48:04.1695372Z Previous HEAD position was 36177c0 Add an explicit model input to the demo workflow
+testgap	Run actions/checkout@v4	2026-12-16T08:48:04.1700088Z HEAD is now at 3d6c863 demo-pr-3: add percent clamping
+testgap	Run actions/checkout@v4	2026-12-16T08:48:04.1741889Z ##[endgroup]
+testgap	Run actions/checkout@v4	2026-12-16T08:48:04.1745330Z [command]git log -1 --format=%H
+testgap	Run actions/checkout@v4	2026-12-16T08:48:04.1770826Z 3d6c8630bd1b084adaae60a0020d01f6bf9a51f3
+testgap	Run actions/checkout@v4	2026-12-16T08:48:04.1782252Z ##[group]Removing auth
+testgap	Run actions/checkout@v4	2026-12-16T08:48:04.1785309Z [command]git config --local --name-only --get-regexp core\.sshCommand
+testgap	Run actions/checkout@v4	2026-12-16T08:48:04.1816338Z [command]git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+testgap	Run actions/checkout@v4	2026-12-16T08:48:04.2103092Z [command]git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+testgap	Run actions/checkout@v4	2026-12-16T08:48:04.2129442Z http.https://github.com/.extraheader
+testgap	Run actions/checkout@v4	2026-12-16T08:48:04.2144268Z [command]git config --local --unset-all http.https://github.com/.extraheader
+testgap	Run actions/checkout@v4	2026-12-16T08:48:04.2192989Z [command]git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+testgap	Run actions/checkout@v4	2026-12-16T08:48:04.2480070Z [command]git config --local --name-only --get-regexp ^includeIf\.gitdir:
+testgap	Run actions/checkout@v4	2026-12-16T08:48:04.2518972Z [command]git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+testgap	Run actions/checkout@v4	2026-12-16T08:48:04.2799395Z ##[endgroup]
+testgap	Run gomyway/testgap@public-main	﻿2026-12-16T08:48:04.3061448Z ##[group]Run gomyway/testgap@public-main
+testgap	Run gomyway/testgap@public-main	2026-12-16T08:48:04.3062456Z with:
+testgap	Run gomyway/testgap@public-main	2026-12-16T08:48:04.3067023Z   github-token: ***
+testgap	Run gomyway/testgap@public-main	2026-12-16T08:48:04.3067844Z   model: auto
+testgap	Run gomyway/testgap@public-main	2026-12-16T08:48:04.3068820Z   pr-number: 3
+testgap	Run gomyway/testgap@public-main	2026-12-16T08:48:04.3069705Z   base-sha: 43a570e6edcbade6e803ab2440cf0fb87d38ff6e
+testgap	Run gomyway/testgap@public-main	2026-12-16T08:48:04.3070747Z   head-sha: 3d6c8630bd1b084adaae60a0020d01f6bf9a51f3
+testgap	Run gomyway/testgap@public-main	2026-12-16T08:48:04.3071689Z ##[endgroup]
+testgap	Run gomyway/testgap@public-main	2026-12-16T08:48:04.3135728Z ##[start-action display=Run TestGap on the pull request diff;id=__gomyway_testgap_2.__run]
+testgap	Run gomyway/testgap@public-main	2026-12-16T08:48:04.3179169Z ##[group]Run node "$GITHUB_ACTION_PATH/dist/action.js"
+testgap	Run gomyway/testgap@public-main	2026-12-16T08:48:04.3180219Z [36;1mnode "$GITHUB_ACTION_PATH/dist/action.js"[0m
+testgap	Run gomyway/testgap@public-main	2026-12-16T08:48:04.3217979Z shell: bash --noprofile --norc -e -o pipefail {0}
+testgap	Run gomyway/testgap@public-main	2026-12-16T08:48:04.3219081Z env:
+testgap	Run gomyway/testgap@public-main	2026-12-16T08:48:04.3220920Z   INPUT_MODEL: auto
+testgap	Run gomyway/testgap@public-main	2026-12-16T08:48:04.3221696Z   INPUT_MAX_FUNCTIONS: 
+testgap	Run gomyway/testgap@public-main	2026-12-16T08:48:04.3225174Z   INPUT_GITHUB_TOKEN: ***
+testgap	Run gomyway/testgap@public-main	2026-12-16T08:48:04.3226002Z   INPUT_PR_NUMBER: 3
+testgap	Run gomyway/testgap@public-main	2026-12-16T08:48:04.3226906Z   INPUT_BASE_SHA: 43a570e6edcbade6e803ab2440cf0fb87d38ff6e
+testgap	Run gomyway/testgap@public-main	2026-12-16T08:48:04.3227933Z   INPUT_HEAD_SHA: 3d6c8630bd1b084adaae60a0020d01f6bf9a51f3
+testgap	Run gomyway/testgap@public-main	2026-12-16T08:48:04.3228968Z   INPUT_MOCK_RESPONSES: 
+testgap	Run gomyway/testgap@public-main	2026-12-16T08:48:04.3229979Z ##[endgroup]
+testgap	Run gomyway/testgap@public-main	2026-12-16T08:48:19.2801923Z 1 generated, 6 pass on head, 1 verified, 0 dropped
+testgap	Run gomyway/testgap@public-main	2026-12-16T08:48:19.2804223Z {"time":"2026-12-16T08:48:19.171Z","model":"deepseek-v4p1-flash-1214-ultrafast","tokens":1230,"functionsMapped":1,"testsGenerated":1,"passingOnHead":6,"mutationScore":1,"droppedTests":0,"truncated":0}
+testgap	Run gomyway/testgap@public-main	2026-12-16T08:48:20.5214842Z comment updated
+testgap	Run gomyway/testgap@public-main	2026-12-16T08:48:20.5337617Z ##[end-action id=__gomyway_testgap_2.__run;outcome=success;conclusion=success;duration_ms=16220]
+testgap	Post Run actions/checkout@v4	﻿2026-12-16T08:48:20.5496726Z Post job cleanup.
+testgap	Post Run actions/checkout@v4	2026-12-16T08:48:20.6383022Z [command]git version
+testgap	Post Run actions/checkout@v4	2026-12-16T08:48:20.6431138Z git version 2.56.1
+testgap	Post Run actions/checkout@v4	2026-12-16T08:48:20.6472439Z Temporarily overriding HOME='<runner-temp>' before making global git config changes
+testgap	Post Run actions/checkout@v4	2026-12-16T08:48:20.6473882Z Adding repository directory to the temporary git global config as a safe directory
+testgap	Post Run actions/checkout@v4	2026-12-16T08:48:20.6477123Z [command]git config --global --add safe.directory ./
+testgap	Post Run actions/checkout@v4	2026-12-16T08:48:20.6520426Z [command]git config --local --name-only --get-regexp core\.sshCommand
+testgap	Post Run actions/checkout@v4	2026-12-16T08:48:20.6568796Z [command]git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+testgap	Post Run actions/checkout@v4	2026-12-16T08:48:20.6866225Z [command]git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+testgap	Post Run actions/checkout@v4	2026-12-16T08:48:20.6918304Z [command]git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+testgap	Post Run actions/checkout@v4	2026-12-16T08:48:20.7235561Z [command]git config --local --name-only --get-regexp ^includeIf\.gitdir:
+testgap	Post Run actions/checkout@v4	2026-12-16T08:48:20.7271582Z [command]git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+testgap	Post Run actions/checkout@v4	﻿2026-12-16T08:48:20.7780514Z Post job cleanup.
+testgap	Post Run actions/checkout@v4	2026-12-16T08:48:20.8651623Z [command]git version
+testgap	Post Run actions/checkout@v4	2026-12-16T08:48:20.8696554Z git version 2.56.1
+testgap	Post Run actions/checkout@v4	2026-12-16T08:48:20.8736657Z Temporarily overriding HOME='<runner-temp>' before making global git config changes
+testgap	Post Run actions/checkout@v4	2026-12-16T08:48:20.8737958Z Adding repository directory to the temporary git global config as a safe directory
+testgap	Post Run actions/checkout@v4	2026-12-16T08:48:20.8742668Z [command]git config --global --add safe.directory ./
+testgap	Post Run actions/checkout@v4	2026-12-16T08:48:20.8784183Z [command]git config --local --name-only --get-regexp core\.sshCommand
+testgap	Post Run actions/checkout@v4	2026-12-16T08:48:20.8824939Z [command]git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+testgap	Post Run actions/checkout@v4	2026-12-16T08:48:20.9164417Z [command]git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+testgap	Post Run actions/checkout@v4	2026-12-16T08:48:20.9226739Z [command]git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+testgap	Post Run actions/checkout@v4	2026-12-16T08:48:20.9551838Z [command]git config --local --name-only --get-regexp ^includeIf\.gitdir:
+testgap	Post Run actions/checkout@v4	2026-12-16T08:48:20.9599329Z [command]git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+testgap	Complete job	﻿2026-12-16T08:48:21.0097488Z Cleaning up orphan processes
+testgap	Complete job	2026-12-16T08:48:21.0547625Z ##[warning]Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/

@@ -147,7 +147,9 @@
         TestGap finds the TypeScript functions a pull request changed but left
         untested, writes Vitest tests for them with open-weight models, and
         keeps only the tests that pass on the pull request head and fail on a
-        mutated copy. Demo runs are mock-backed and make no inference call.
+        mutated copy. The default view plays a recorded LIVE run made on
+        Fireworks with Nexus Auto and names the model the provider reported;
+        mock mode exists only for running without a key.
       </p>
 
       <form id="run-form">
