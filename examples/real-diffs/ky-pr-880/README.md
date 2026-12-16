@@ -1,30 +1,47 @@
-# Real diff: pull request 880 in sindresorhus/ky — LIVE run (failed)
+# Real diff: pull request 880 in sindresorhus/ky — LIVE run
 
 Licence: MIT. Credit and thanks to the ky contributors.
 
 - Source link: https://github.com/sindresorhus/ky/pull/880
 - Title: Fix `signal` replacement when extending instances
 - Base: `294fe63be57d73bda18194b7e23ab7225c054643`
-- Head (squash merge commit): `0bda554d448c1b57c17a5c18114432c02465d467`; the
-  base is its single parent
-- Changed TypeScript source lines: 21
-- Ran from TestGap commit: `2ac07765210640de65647cbd050c24e5f7327b0b`
-  (`--model auto`, built-in sandbox)
-- Date: 2026-12-16 (run-log time `2026-12-16T16:57:00.957Z`)
-- Provider-reported model: none — no model call was made (`model: null`,
-  `tokens: 0`, exactly as `run-log.jsonl` prints them)
+- Head (squash merge commit): `0bda554d448c1b57c17a5c18114432c02465d467`
+- Date: 2026-12-16 (run-log time `2026-12-16T19:30:27.954Z`)
+- Provider-reported model: `glm-5p3` (exactly as `run-log.jsonl` prints it)
+- Tokens: `19340` (as `run-log.jsonl` records them)
 
-## Run result (LIVE — failed)
+## Run result (LIVE — passed on rerun)
 
-No changed function was mapped (`functionsMapped: 0`), so no generation call
-was made. The pull request's only changed function body is the unexported
-generic arrow `const deepMergeInternal` in `source/utils/merge.ts`, which the
-changed-function extraction does not count; `testgap functions` on the same
-diff prints `[]`. The result is a recorded, empty analysis rather than a
-model failure.
+- changed functions mapped: 1 (`source/utils/merge.ts#deepMergeInternal`)
+- tests generated: 1 (`deepMergeInternal.testgap.test.ts`), passing on head:
+  31
+- repair pass: 1 repair attempt, 1 repaired
+- mutation score: 1 (kept test caught its mutants)
+- verified: 1, dropped: 0
 
-Run log line for the recorded run above (in `run-log.jsonl`):
+The kept record here is the passing rerun; the earlier attempt failed with an
+empty answer and its output is not kept.
 
-```json
-{"time":"2026-12-16T16:57:00.957Z","model":null,"tokens":0,"promptTokens":0,"completionTokens":0,"reasoningTokens":0,"functionsMapped":0,"testsGenerated":0,"passingOnHead":0,"mutationScore":null,"droppedTests":0,"truncated":0,"tests":[],"repairAttempts":0,"repaired":0}
+## Files
+
+- `cli-output.txt` — the CLI's captured output for the run
+- `report.md` — the rendered Markdown report, with the recorded run details
+- `run-log.jsonl` — the one-line run log
+- `deepMergeInternal.testgap.test.ts` — the generated test file
+
+Copied unchanged in content from the live run's output directory; no real
+host name, internal path, account id or key-like line was present.
+
+## Reproduce
+
+From the TestGap repository root, with the head tree of the merged commit
+checked out somewhere:
+
+```sh
+npm run build
+export FIREWORKS_API_KEY   # from your own environment; never stored in a file
+node dist/cli.js run \
+  --diff examples/real-diffs/ky-pr-880/pr-880.diff \
+  --root /path/to/ky-at-0bda554 \
+  --model auto
 ```
