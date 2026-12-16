@@ -169,6 +169,55 @@ describe("mutateFunction", () => {
     ]);
   });
 
+  it("mutates assertion functions declared asserts x is T", () => {
+    const source = [
+      "export function assertArray(value: unknown, message?: string): asserts value is unknown[] {",
+      "  if (!Array.isArray(value)) {",
+      "    throw new TypeError(message ?? \"Expected an array\");",
+      "  }",
+      "}",
+      "",
+    ].join("\n");
+    const [func] = extractFunctions("src/assert.ts", source);
+
+    const mutants = mutateFunction(source, func as ChangedFunction);
+    const descriptions = mutants.map((mutant) => mutant.description);
+
+    expect(descriptions).toContain(
+      "drop the assertion throw condition (never throws)",
+    );
+    expect(descriptions).toContain("negate the assertion throw condition");
+    expect(descriptions).toContain("return early without asserting");
+    expect(
+      mutants.find((mutant) => mutant.description.startsWith("drop the assertion"))
+        ?.mutatedSource,
+    ).toContain("if (false) {");
+    expect(
+      mutants.find((mutant) => mutant.description.startsWith("negate the assertion"))
+        ?.mutatedSource,
+    ).toContain("if (!(!Array.isArray(value))) {");
+    expect(
+      mutants.find((mutant) => mutant.description === "return early without asserting")
+        ?.mutatedSource,
+    ).toContain("{ return;");
+  });
+
+  it("falls back to a body-level mutant when no other site applies", () => {
+    const source = [
+      "export function noop(value: unknown): void {",
+      "  void value;",
+      "}",
+      "",
+    ].join("\n");
+    const [func] = extractFunctions("src/plain.ts", source);
+
+    const mutants = mutateFunction(source, func as ChangedFunction);
+
+    expect(mutants).toHaveLength(1);
+    expect(mutants[0]?.description).toBe("empty the function body");
+    expect(mutants[0]?.mutatedSource).toContain("): void {}");
+  });
+
   it("returns no mutants when the function cannot be located", () => {
     const func: ChangedFunction = {
       id: "src/util.ts#missing",

@@ -2,7 +2,7 @@
 
 // src/cli.ts
 import { appendFileSync, readFileSync as readFileSync6, realpathSync, rmSync as rmSync5, writeFileSync as writeFileSync4 } from "fs";
-import { dirname as dirname5, join as join9, resolve } from "path";
+import { dirname as dirname5, join as join9, resolve as resolve2 } from "path";
 import { fileURLToPath as fileURLToPath2, pathToFileURL } from "url";
 
 // src/diff.ts
@@ -319,7 +319,7 @@ import {
   rmSync,
   writeFileSync
 } from "fs";
-import { dirname as dirname2, extname, join as join3, relative as relative2, sep as sep2 } from "path";
+import { dirname as dirname2, extname, join as join3, relative as relative2, resolve, sep as sep2 } from "path";
 import * as ts3 from "typescript";
 
 // src/config.ts
@@ -385,7 +385,7 @@ async function chatComplete(options) {
   const url = `${baseUrl.replace(/\/+$/, "")}/chat/completions`;
   const model = options.model ?? modelId();
   const maxRetries = options.maxRetries ?? 3;
-  const sleep = options.sleep ?? ((ms) => new Promise((resolve2) => setTimeout(resolve2, ms)));
+  const sleep = options.sleep ?? ((ms) => new Promise((resolve3) => setTimeout(resolve3, ms)));
   const log = options.log ?? ((line) => process.stderr.write(`${line}
 `));
   let currentMaxTokens = options.maxTokens ?? 256;
@@ -1021,6 +1021,29 @@ function isIgnorableDiagnostic(diagnostic) {
   const specifier = match?.[1] ?? "";
   return specifier.length > 0 && !specifier.startsWith(".");
 }
+function projectFileNames(root) {
+  const configPath = join3(root, "tsconfig.json");
+  if (!existsSync2(configPath)) {
+    return [];
+  }
+  const configFile = ts3.readConfigFile(configPath, ts3.sys.readFile);
+  if (configFile.error !== void 0) {
+    return [];
+  }
+  return ts3.parseJsonConfigFileContent(
+    configFile.config ?? {},
+    ts3.sys,
+    root
+  ).fileNames;
+}
+function diagnosticsFor(rootNames, options) {
+  const program = ts3.createProgram({ rootNames, options });
+  return ts3.getPreEmitDiagnostics(program).filter((diagnostic) => !isIgnorableDiagnostic(diagnostic));
+}
+function diagnosticKey(diagnostic) {
+  const text = ts3.flattenDiagnosticMessageText(diagnostic.messageText, "\n");
+  return `${diagnostic.file?.fileName ?? ""}:${diagnostic.code}:${text}`;
+}
 function typeCheck(root, file) {
   const projectOptions = projectCompilerOptions(root);
   const options = {
@@ -1029,11 +1052,18 @@ function typeCheck(root, file) {
     noEmit: true,
     skipLibCheck: true
   };
-  const program = ts3.createProgram({
-    rootNames: [join3(root, file)],
-    options
-  });
-  return ts3.getPreEmitDiagnostics(program).filter((diagnostic) => !isIgnorableDiagnostic(diagnostic)).map(formatDiagnostic);
+  const testFile = join3(root, file);
+  const testPath = resolve(testFile);
+  const baselineFiles = projectFileNames(root).filter(
+    (name) => resolve(name) !== testPath
+  );
+  const baseline = new Set(
+    diagnosticsFor(baselineFiles, options).map(diagnosticKey)
+  );
+  return diagnosticsFor([testFile], options).filter((diagnostic) => {
+    const inTest = diagnostic.file !== void 0 && resolve(diagnostic.file.fileName) === testPath;
+    return inTest || !baseline.has(diagnosticKey(diagnostic));
+  }).map(formatDiagnostic);
 }
 function readSampleTest(root, override) {
   if (override !== null && override !== void 0) {
@@ -1651,6 +1681,93 @@ function collectSites(sourceFile, target) {
   visit(target);
   return sites.sort((a, b) => a.position - b.position);
 }
+function functionLikeOf(target) {
+  if (ts4.isVariableDeclaration(target)) {
+    const initializer = target.initializer;
+    if (initializer !== void 0 && (ts4.isArrowFunction(initializer) || ts4.isFunctionExpression(initializer))) {
+      return initializer;
+    }
+    return null;
+  }
+  if (ts4.isFunctionDeclaration(target) || ts4.isMethodDeclaration(target) || ts4.isFunctionExpression(target) || ts4.isArrowFunction(target)) {
+    return target;
+  }
+  return null;
+}
+function isAssertionFunction(fn) {
+  const type = fn.type;
+  return type !== void 0 && ts4.isTypePredicateNode(type) && type.assertsModifier !== void 0;
+}
+function containsThrow(node) {
+  if (ts4.isThrowStatement(node)) {
+    return true;
+  }
+  let found = false;
+  ts4.forEachChild(node, (child) => {
+    if (!found && containsThrow(child)) {
+      found = true;
+    }
+  });
+  return found;
+}
+function collectAssertionSites(sourceFile, fn) {
+  const body = fn.body;
+  if (body === void 0) {
+    return [];
+  }
+  const sites = [];
+  const visit = (node) => {
+    if (ts4.isIfStatement(node) && containsThrow(node.thenStatement)) {
+      const start = node.expression.getStart(sourceFile);
+      const end = node.expression.getEnd();
+      const condition = node.expression.getText(sourceFile);
+      sites.push({
+        position: start,
+        end,
+        replacement: "false",
+        description: "drop the assertion throw condition (never throws)"
+      });
+      sites.push({
+        position: start,
+        end,
+        replacement: `!(${condition})`,
+        description: "negate the assertion throw condition"
+      });
+    }
+    ts4.forEachChild(node, visit);
+  };
+  visit(body);
+  if (ts4.isBlock(body)) {
+    const insertAt = body.getStart(sourceFile) + 1;
+    sites.push({
+      position: insertAt,
+      end: insertAt,
+      replacement: " return;",
+      description: "return early without asserting"
+    });
+  }
+  return sites;
+}
+function fallbackSite(sourceFile, fn) {
+  const body = fn.body;
+  if (body === void 0) {
+    return null;
+  }
+  if (ts4.isBlock(body)) {
+    return {
+      position: body.getStart(sourceFile),
+      end: body.getEnd(),
+      replacement: "{}",
+      description: "empty the function body"
+    };
+  }
+  return {
+    position: body.getStart(sourceFile),
+    end: body.getEnd(),
+    replacement: "undefined",
+    description: "return undefined instead of the expression"
+  };
+}
 function mutateFunction(source, func) {
   const sourceFile = ts4.createSourceFile(
     func.file,
@@ -1663,7 +1780,20 @@ function mutateFunction(source, func) {
   if (target === null) {
     return [];
   }
-  return collectSites(sourceFile, target).slice(0, MAX_MUTANTS_PER_FUNCTION).map((site, index) => ({
+  const fn = functionLikeOf(target);
+  let sites = collectSites(sourceFile, target);
+  if (fn !== null && isAssertionFunction(fn)) {
+    sites = [...sites, ...collectAssertionSites(sourceFile, fn)].sort(
+      (a, b) => a.position - b.position
+    );
+  }
+  if (sites.length === 0 && fn !== null) {
+    const fallback = fallbackSite(sourceFile, fn);
+    if (fallback !== null) {
+      sites = [fallback];
+    }
+  }
+  return sites.slice(0, MAX_MUTANTS_PER_FUNCTION).map((site, index) => ({
     id: `${func.id}#m${index + 1}`,
     functionId: func.id,
     description: site.description,
@@ -2150,7 +2280,7 @@ function parseArgs(argv) {
   };
 }
 function loadMockResponses(path) {
-  const parsed = JSON.parse(readFileSync6(resolve(path), "utf8"));
+  const parsed = JSON.parse(readFileSync6(resolve2(path), "utf8"));
   let responses;
   if (Array.isArray(parsed)) {
     responses = parsed;
@@ -2178,7 +2308,7 @@ function makeMockFetch(responses) {
   return impl;
 }
 async function scriptedChat(path) {
-  const loaded = await import(pathToFileURL(resolve(path)).href);
+  const loaded = await import(pathToFileURL(resolve2(path)).href);
   const respond = loaded.default;
   if (typeof respond !== "function") {
     throw new Error("a scripted mock module must default-export a function");
@@ -2273,13 +2403,13 @@ async function main(argv) {
 `);
     return 2;
   }
-  const root = resolve(options.root);
+  const root = resolve2(options.root);
   let diffText;
   let analysisRoot = root;
   let materialized = null;
   try {
     if (options.diff !== null) {
-      diffText = readFileSync6(resolve(options.diff), "utf8");
+      diffText = readFileSync6(resolve2(options.diff), "utf8");
     } else if (command === "run") {
       const base = options.base ?? "origin/main";
       const head = options.head ?? "HEAD";
@@ -2590,7 +2720,7 @@ async function runCommand(command, options, root, diffText) {
           process.stdout.write(text.endsWith("\n") ? text : `${text}
 `);
         } else {
-          writeFileSync4(resolve(options.out), text);
+          writeFileSync4(resolve2(options.out), text);
         }
       }
       const runLogTarget = process.env["TESTGAP_RUN_LOG"];

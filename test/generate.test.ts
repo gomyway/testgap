@@ -18,6 +18,7 @@ import {
   importSpecifierFor,
   resolveTestPaths,
   stripFences,
+  typeCheck,
 } from "../src/generate.js";
 import { LlmError } from "../src/llm.js";
 import type { ChatOptions, LlmResult } from "../src/llm.js";
@@ -212,6 +213,52 @@ describe("buildPrompt", () => {
     expect(prompt).toContain("Imported type declarations");
     expect(prompt).toContain("export interface Input");
     expect(prompt).toContain("retry?: number | object;");
+  });
+});
+
+describe("typeCheck baseline gate", () => {
+  it("ignores pre-existing project errors but reports the test's own", () => {
+    const root = makeRoot({
+      "tsconfig.json": JSON.stringify({
+        compilerOptions: {
+          strict: true,
+          target: "ES2023",
+          module: "NodeNext",
+          moduleResolution: "NodeNext",
+          skipLibCheck: true,
+          noEmit: true,
+        },
+        include: ["src"],
+      }),
+      "src/bad.ts": 'export const broken: number = "not a number";\n',
+      "src/math.ts":
+        "export function add(a: number, b: number): number {\n  return a + b;\n}\n",
+      ".testgap/clean.testgap.test.ts": [
+        'import { expect, it } from "vitest";',
+        'import { add } from "../src/math.js";',
+        "",
+        'it("adds", () => {',
+        "  expect(add(1, 2)).toBe(3);",
+        "});",
+        "",
+      ].join("\n"),
+      ".testgap/broken.testgap.test.ts": [
+        'import { it } from "vitest";',
+        'import { add } from "../src/math.js";',
+        "",
+        "const wrong: string = add(1, 2);",
+        "void wrong;",
+        "",
+      ].join("\n"),
+    });
+
+    // The project's own pre-existing error does not reject a clean test.
+    expect(typeCheck(root, ".testgap/clean.testgap.test.ts")).toEqual([]);
+    // A diagnostic in the generated test file itself still fails the gate.
+    const errors = typeCheck(root, ".testgap/broken.testgap.test.ts");
+    expect(errors.length).toBeGreaterThan(0);
+    expect(errors.join("\n")).toContain("broken.testgap.test.ts");
+    expect(errors.join("\n")).toContain("TS2322");
   });
 });
 

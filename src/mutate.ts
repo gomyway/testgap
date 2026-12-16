@@ -10,6 +10,10 @@
  * - boolean literals flip (`true`/`false`)
  * - numeric literals change by one
  * - a returned expression becomes `undefined`
+ * - for assertion functions declared `asserts x is T`, the throw condition
+ *   is dropped (`false`), negated (`!(...)`), and the body returns early
+ * - when none of the above applies, the body itself is mutated (emptied) so
+ *   a function is never dropped for lacking mutants
  *
  * At most six mutants are produced per function, in source order. Only nodes
  * inside the target function's own span are touched.
@@ -175,11 +179,136 @@ function collectSites(
   return sites.sort((a, b) => a.position - b.position);
 }
 
+/** The function-like node behind a target declaration. */
+function functionLikeOf(target: ts.Node): ts.FunctionLikeDeclaration | null {
+  if (ts.isVariableDeclaration(target)) {
+    const initializer = target.initializer;
+    if (
+      initializer !== undefined &&
+      (ts.isArrowFunction(initializer) || ts.isFunctionExpression(initializer))
+    ) {
+      return initializer;
+    }
+    return null;
+  }
+  if (
+    ts.isFunctionDeclaration(target) ||
+    ts.isMethodDeclaration(target) ||
+    ts.isFunctionExpression(target) ||
+    ts.isArrowFunction(target)
+  ) {
+    return target;
+  }
+  return null;
+}
+
+/** Whether the function is declared as `asserts x is T`. */
+function isAssertionFunction(fn: ts.FunctionLikeDeclaration): boolean {
+  const type = fn.type;
+  return (
+    type !== undefined &&
+    ts.isTypePredicateNode(type) &&
+    type.assertsModifier !== undefined
+  );
+}
+
+function containsThrow(node: ts.Node): boolean {
+  if (ts.isThrowStatement(node)) {
+    return true;
+  }
+  let found = false;
+  ts.forEachChild(node, (child) => {
+    if (!found && containsThrow(child)) {
+      found = true;
+    }
+  });
+  return found;
+}
+
+/**
+ * Mutation sites for an assertion function (`asserts x is T`).
+ *
+ * Each `if (...) { throw ... }` guard gets its condition dropped (`false`)
+ * and negated (`!(...)`), and the body gets an early `return;` so the
+ * assertion never runs. These are the behaviour-changing edits for functions
+ * whose whole job is to throw.
+ */
+function collectAssertionSites(
+  sourceFile: ts.SourceFile,
+  fn: ts.FunctionLikeDeclaration,
+): MutationSite[] {
+  const body = fn.body;
+  if (body === undefined) {
+    return [];
+  }
+  const sites: MutationSite[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isIfStatement(node) && containsThrow(node.thenStatement)) {
+      const start = node.expression.getStart(sourceFile);
+      const end = node.expression.getEnd();
+      const condition = node.expression.getText(sourceFile);
+      sites.push({
+        position: start,
+        end,
+        replacement: "false",
+        description: "drop the assertion throw condition (never throws)",
+      });
+      sites.push({
+        position: start,
+        end,
+        replacement: `!(${condition})`,
+        description: "negate the assertion throw condition",
+      });
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(body);
+  if (ts.isBlock(body)) {
+    const insertAt = body.getStart(sourceFile) + 1;
+    sites.push({
+      position: insertAt,
+      end: insertAt,
+      replacement: " return;",
+      description: "return early without asserting",
+    });
+  }
+  return sites;
+}
+
+/**
+ * Body-level fallback mutant, so a function with no other mutable site is
+ * never dropped for lacking mutants.
+ */
+function fallbackSite(
+  sourceFile: ts.SourceFile,
+  fn: ts.FunctionLikeDeclaration,
+): MutationSite | null {
+  const body = fn.body;
+  if (body === undefined) {
+    return null;
+  }
+  if (ts.isBlock(body)) {
+    return {
+      position: body.getStart(sourceFile),
+      end: body.getEnd(),
+      replacement: "{}",
+      description: "empty the function body",
+    };
+  }
+  return {
+    position: body.getStart(sourceFile),
+    end: body.getEnd(),
+    replacement: "undefined",
+    description: "return undefined instead of the expression",
+  };
+}
+
 /**
  * Produces the mutants for one function.
  *
- * Returns an empty list when the function cannot be located or has no mutable
- * site; the caller must treat that as "not verifiable", not as "verified".
+ * Returns an empty list only when the function cannot be located or has no
+ * body; otherwise a function without mutable sites gets a body-level mutant,
+ * so it is never dropped for lacking mutants.
  */
 export function mutateFunction(
   source: string,
@@ -197,7 +326,21 @@ export function mutateFunction(
     return [];
   }
 
-  return collectSites(sourceFile, target)
+  const fn = functionLikeOf(target);
+  let sites = collectSites(sourceFile, target);
+  if (fn !== null && isAssertionFunction(fn)) {
+    sites = [...sites, ...collectAssertionSites(sourceFile, fn)].sort(
+      (a, b) => a.position - b.position,
+    );
+  }
+  if (sites.length === 0 && fn !== null) {
+    const fallback = fallbackSite(sourceFile, fn);
+    if (fallback !== null) {
+      sites = [fallback];
+    }
+  }
+
+  return sites
     .slice(0, MAX_MUTANTS_PER_FUNCTION)
     .map((site, index) => ({
       id: `${func.id}#m${index + 1}`,

@@ -19,7 +19,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, extname, join, relative, sep } from "node:path";
+import { dirname, extname, join, relative, resolve, sep } from "node:path";
 import * as ts from "typescript";
 import type { ChangedFunction } from "./functions.js";
 import type { ChatMessage, ChatOptions, LlmResult, LlmUsage } from "./llm.js";
@@ -598,8 +598,47 @@ function isIgnorableDiagnostic(diagnostic: ts.Diagnostic): boolean {
   return specifier.length > 0 && !specifier.startsWith(".");
 }
 
+/** Root file names of the analysed project, from its tsconfig when present. */
+function projectFileNames(root: string): string[] {
+  const configPath = join(root, "tsconfig.json");
+  if (!existsSync(configPath)) {
+    return [];
+  }
+  const configFile = ts.readConfigFile(configPath, ts.sys.readFile);
+  if (configFile.error !== undefined) {
+    return [];
+  }
+  return ts.parseJsonConfigFileContent(
+    configFile.config ?? {},
+    ts.sys,
+    root,
+  ).fileNames;
+}
+
+function diagnosticsFor(
+  rootNames: readonly string[],
+  options: ts.CompilerOptions,
+): ts.Diagnostic[] {
+  const program = ts.createProgram({ rootNames, options });
+  return ts
+    .getPreEmitDiagnostics(program)
+    .filter((diagnostic) => !isIgnorableDiagnostic(diagnostic));
+}
+
+/** Position-independent identity of one diagnostic, for baseline matching. */
+function diagnosticKey(diagnostic: ts.Diagnostic): string {
+  const text = ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n");
+  return `${diagnostic.file?.fileName ?? ""}:${diagnostic.code}:${text}`;
+}
+
 /**
  * Type-checks one generated file with the TypeScript compiler API.
+ *
+ * The gate is a baseline comparison: the project at head is type-checked
+ * first without the generated test, then with it. Only diagnostics that are
+ * new against the baseline, or that sit in the generated test file itself,
+ * are reported — so pre-existing upstream type errors in the project's own
+ * sources no longer reject a good generated test.
  *
  * The compiler is bundled into the build, so this works without any
  * `node_modules` of its own.
@@ -612,13 +651,21 @@ export function typeCheck(root: string, file: string): string[] {
     noEmit: true,
     skipLibCheck: true,
   };
-  const program = ts.createProgram({
-    rootNames: [join(root, file)],
-    options,
-  });
-  return ts
-    .getPreEmitDiagnostics(program)
-    .filter((diagnostic) => !isIgnorableDiagnostic(diagnostic))
+  const testFile = join(root, file);
+  const testPath = resolve(testFile);
+  const baselineFiles = projectFileNames(root).filter(
+    (name) => resolve(name) !== testPath,
+  );
+  const baseline = new Set(
+    diagnosticsFor(baselineFiles, options).map(diagnosticKey),
+  );
+  return diagnosticsFor([testFile], options)
+    .filter((diagnostic) => {
+      const inTest =
+        diagnostic.file !== undefined &&
+        resolve(diagnostic.file.fileName) === testPath;
+      return inTest || !baseline.has(diagnosticKey(diagnostic));
+    })
     .map(formatDiagnostic);
 }
 
