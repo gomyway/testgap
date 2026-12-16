@@ -8,6 +8,10 @@ the pull request head and fail on a mutated copy.
 
 **Live demo:** [https://testgap-3u7.pages.dev](https://testgap-3u7.pages.dev)
 
+## Who it is for
+
+See [`docs/business-value.md`](docs/business-value.md) for who adopts TestGap and what they save.
+
 ## Quickstart
 
 ```sh
