@@ -12,7 +12,7 @@ describe("modelId", () => {
     delete process.env["TESTGAP_MODEL"];
     try {
       expect(modelId()).toBe(DEFAULT_MODEL);
-      expect(DEFAULT_MODEL.startsWith("accounts/fireworks/models/")).toBe(true);
+      expect(DEFAULT_MODEL).toBe("auto");
     } finally {
       if (saved !== undefined) {
         process.env["TESTGAP_MODEL"] = saved;

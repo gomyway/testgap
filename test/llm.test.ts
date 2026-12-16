@@ -246,7 +246,7 @@ describe("chatComplete", () => {
 describe("modelId", () => {
   it("defaults to an open-weight Fireworks model", () => {
     expect(modelId()).toBe(DEFAULT_MODEL);
-    expect(DEFAULT_MODEL.startsWith("accounts/fireworks/models/")).toBe(true);
+    expect(DEFAULT_MODEL).toBe("auto");
   });
 
   it("honours TESTGAP_MODEL", () => {

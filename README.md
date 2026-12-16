@@ -23,6 +23,7 @@ npx --yes github:gomyway/testgap --help
 - uses: gomyway/testgap@public-main
   with:
     fireworks-api-key: ${{ secrets.FIREWORKS_API_KEY }}
+    model: auto
     github-token: ${{ secrets.GITHUB_TOKEN }}
 ```
 
@@ -64,6 +65,7 @@ jobs:
       - uses: gomyway/testgap@public-main
         with:
           fireworks-api-key: ${{ secrets.FIREWORKS_API_KEY }}
+          model: auto
           github-token: ${{ secrets.GITHUB_TOKEN }}
 ```
 
@@ -111,7 +113,7 @@ npm install -g .
 Then, from a checkout of the repository you want to analyse:
 
 ```sh
-testgap run --base origin/main --head HEAD --format md
+testgap run --model auto --base origin/main --head HEAD --format md
 ```
 
 Real model runs need a Fireworks API key in the environment: put it in your
@@ -179,15 +181,29 @@ these numbers today)*
 
 ## Model settings
 
-- The runtime model id is pinned in one place, `src/config.ts`, and recorded
-  in `docs/runtime-model.md` (which id the runtime accepted and what the
-  response reported, per probe date). Override it for a run with the
-  `TESTGAP_MODEL` environment variable. The exact model id the app sends at
-  runtime by default is `accounts/fireworks/models/llama-v3p1-8b-instruct`.
+**What `auto` means.** The default model request is `auto`, pinned in one
+place in `src/config.ts`: each model call goes through the Nexus Auto route,
+which routes it to an open-weight model, and the provider reports which model
+answered. Because the route chooses per call, the reported model can differ
+between runs — and between the calls of one run. What live `auto` runs have
+reported is recorded in `docs/runtime-model.md`.
+
+**Pinning a different open-weight model.** Pass a concrete model id instead of
+`auto` with `--model <id>` on the CLI, the `model:` input of the GitHub
+Action, or the `TESTGAP_MODEL` environment variable. Live runs take an
+explicit model — `auto` or a pinned id — and fail when a model call errors or
+no tests are generated.
+
+**Where the provider-reported model is shown.** Every run's one-line run log
+names the model the responses reported (see `docs/run-log.md`); the Markdown
+report and the sticky pull request comment carry a `- model:` line listing the
+models the provider reported, and the GitHub Action writes the run log into
+the job summary.
+
 - No credential lives in the repository: real model runs read the key from the
   environment only.
 - The coding agent itself ran through Fireworks Nexus on the Nexus Auto route;
-  the application's own model id is the pinned default above.
+  the application's own model request defaults to `auto` above.
 
 ## Run log
 
@@ -268,8 +284,8 @@ Nexus Auto route with open-weight models. Every commit in this repository
 carries its `Nexus-Session` trailer.
 
 The model id the application uses at runtime is recorded in
-`docs/runtime-model.md`; the default is an open-weight model id under the
-provider's model namespace and `TESTGAP_MODEL` overrides it.
+`docs/runtime-model.md`; the default request is `auto` (the route picks an
+open-weight model per call) and `TESTGAP_MODEL` overrides it.
 
 ## Limits
 

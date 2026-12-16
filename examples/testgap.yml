@@ -21,4 +21,5 @@ jobs:
       - uses: gomyway/testgap@public-main
         with:
           fireworks-api-key: ${{ secrets.FIREWORKS_API_KEY }}
+          model: auto
           github-token: ${{ secrets.GITHUB_TOKEN }}

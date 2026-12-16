@@ -5,8 +5,8 @@
  * overrides it; nothing here reads or stores credentials.
  */
 
-/** Open-weight model id served by Fireworks. */
-export const DEFAULT_MODEL = "accounts/fireworks/models/llama-v3p1-8b-instruct";
+/** Default model request: `auto` lets the route pick an open-weight model. */
+export const DEFAULT_MODEL = "auto";
 
 /** Resolves the model id for this run. */
 export function modelId(): string {

@@ -326,7 +326,7 @@ import { dirname as dirname2, join as join3, relative as relative2, sep as sep2 
 import * as ts3 from "typescript";
 
 // src/config.ts
-var DEFAULT_MODEL = "accounts/fireworks/models/llama-v3p1-8b-instruct";
+var DEFAULT_MODEL = "auto";
 function modelId() {
   const configured = process.env["TESTGAP_MODEL"];
   return configured !== void 0 && configured.length > 0 ? configured : DEFAULT_MODEL;

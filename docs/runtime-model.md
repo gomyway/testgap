@@ -1,31 +1,28 @@
 # Runtime model id
 
-Status: **open**.
+Status: **auto is the working default**.
 
-Date: 2026-12-15.
-
-## What was asked
-
-Which model id the Nexus Auto route accepts at runtime, so the walkthrough
-claims only what the route actually does.
-
-## What was tried
-
-Nothing was sent. The probe would have passed the session credential to an
-external inference endpoint, and the environment's automatic safety policy
-denied that action. Per the task's own fallback rule, no probe call was made
-and the question stays open.
-
-No usage delta was produced by this work item.
-
-## What the code does today
+## What the default is
 
 The tool's single default lives in `src/config.ts`:
 
-- `DEFAULT_MODEL` is an open-weight model id under the provider's model
-  namespace.
-- `TESTGAP_MODEL` overrides it for a run.
+- `DEFAULT_MODEL` is `auto`: each model call is made through the Nexus Auto
+  route, which routes it to an open-weight model, and the provider reports
+  which model answered.
+- `TESTGAP_MODEL`, `--model <id>` or the action's `model:` input pins a
+  concrete model id instead.
 - No credential is read, stored or referenced by this configuration.
 
-The default stays the open-weight id until a probe shows that the Auto route
-accepts a routing alias and names a concrete model in its response.
+## Live `auto` results recorded
+
+Two live runs on the demo repository used `auto` and reported these models:
+
+- Date: **2026-12-16** — demo pull request 2 reported `glm-5p3`.
+- Date: **2026-12-16** — demo pull request 3 reported
+  `deepseek-v4p1-flash-1214-ultrafast`.
+
+Both runs generated and verified tests; the reports are under
+[`examples/live-pr-runs/`](../examples/live-pr-runs/). Because `auto` chooses
+per call, the reported model can differ between runs — as these two did one
+after the other — so the provider-reported model, not the request, is what
+the run log and the pull request comment record.
