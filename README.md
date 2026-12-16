@@ -234,11 +234,18 @@ To run live instead, put your own key in the environment (`export
 FIREWORKS_API_KEY` from your shell) and run the CLI or the Action; no key is
 ever stored in this repository or in the page.
 
-Live pull request runs are pending: the comments on the demo pull requests so
-far came from runs that generated no tests, so no live PR comment is linked
-here. The failed runs are recorded in
-[`examples/live-pr-runs/`](examples/live-pr-runs/) (one report per demo pull
-request) and are not live results. Live runs take an explicit model and fail
+Live PR comments from real model calls that generated tests:
+
+- **live** — demo pull request 2, provider-reported model `glm-5p3`:
+  [PR comment](https://github.com/gomyway/testgap-demo/pull/2#issuecomment-7723720354),
+  [report](examples/live-pr-runs/pr-2/report.md)
+- **live** — demo pull request 3, provider-reported model
+  `deepseek-v4p1-flash-1214-ultrafast`:
+  [PR comment](https://github.com/gomyway/testgap-demo/pull/3#issuecomment-7723719835),
+  [report](examples/live-pr-runs/pr-3/report.md)
+
+The run reports are written from the public comments; the publish step's saved
+run logs were not available here. Live runs take an explicit model and fail
 when a model call errors or no tests are generated.
 
 ## How it was built
