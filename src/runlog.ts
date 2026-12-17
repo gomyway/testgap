@@ -68,6 +68,8 @@ export interface RunLogSource {
   readonly testRepairs: readonly RunLogTest[];
   /** Mapped functions that were not sent to the model, with their reasons. */
   readonly skipped?: readonly RunLogSkip[];
+  /** A run-level failure recorded instead of generation, when one happened. */
+  readonly failure?: string;
   /** Every provider attempt made by generation calls, in order. */
   readonly attempts?: readonly RunLogAttempt[];
   /** Retries inside generation calls (attempts beyond the first per call). */
@@ -102,6 +104,8 @@ export interface RunLogEntry {
   readonly tests: readonly RunLogTest[];
   /** Mapped functions that were not sent to the model, with their reasons. */
   readonly skipped: readonly RunLogSkip[];
+  /** A run-level failure recorded instead of generation, when one happened. */
+  readonly failure?: string;
   /** Tests for which a type-error repair pass ran. */
   readonly repairAttempts: number;
   /** Total repair passes run across all tests (at most 2 per test). */
@@ -160,6 +164,7 @@ export function buildRunLogEntry(
       id: skip.id,
       skip_reason: skip.skip_reason,
     })),
+    ...(source.failure === undefined ? {} : { failure: source.failure }),
     tests,
     repairAttempts: tests.reduce((sum, test) => sum + test.repair_attempts, 0),
     repairPasses: tests.reduce((sum, test) => sum + test.repair_passes, 0),

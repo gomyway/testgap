@@ -2,7 +2,14 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { parseReport, runTests } from "../src/runner.js";
+import {
+  createWorkspace,
+  DependencyInstallError,
+  installProjectDependencies,
+  parseReport,
+  runTests,
+  type SpawnSyncLike,
+} from "../src/runner.js";
 
 const temporaryRoots: string[] = [];
 
@@ -44,6 +51,79 @@ const MIXED_TEST = [
   "});",
   "",
 ].join("\n");
+
+describe("installProjectDependencies", () => {
+  it("runs npm ci with --engine-strict=false and the env override", () => {
+    const workspace = makeRoot({ "package.json": '{"name":"x","version":"1.0.0"}\n' });
+    mkdirSync(join(workspace, "node_modules"), { recursive: true });
+    const calls: {
+      command: string;
+      args: readonly string[];
+      env: Record<string, string>;
+    }[] = [];
+    const fakeSpawn: SpawnSyncLike = (command, args, options) => {
+      calls.push({ command, args, env: options.env });
+      return { status: 0 };
+    };
+
+    const outcome = installProjectDependencies(workspace, fakeSpawn);
+
+    expect(outcome).toBe("installed");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.command).toBe("npm");
+    expect(calls[0]?.args[0]).toBe("ci");
+    expect(calls[0]?.args).toContain("--engine-strict=false");
+    expect(calls[0]?.env["npm_config_engine_strict"]).toBe("false");
+  });
+
+  it("reports failed when both npm ci and the fallback npm install fail", () => {
+    const workspace = makeRoot({ "package.json": '{"name":"x","version":"1.0.0"}\n' });
+    const argsSeen: (readonly string[])[] = [];
+    const fakeSpawn: SpawnSyncLike = (_command, args) => {
+      argsSeen.push(args);
+      return { status: 1 };
+    };
+
+    expect(installProjectDependencies(workspace, fakeSpawn)).toBe("failed");
+    expect(argsSeen).toHaveLength(2);
+    expect(argsSeen[0]?.[0]).toBe("ci");
+    expect(argsSeen[1]?.[0]).toBe("install");
+    for (const args of argsSeen) {
+      expect(args).toContain("--engine-strict=false");
+    }
+  });
+
+  it("says no-package-json without spawning npm when there is no package.json", () => {
+    const workspace = makeRoot({ "src/math.ts": MATH_MODULE });
+    let spawned = false;
+    const fakeSpawn: SpawnSyncLike = () => {
+      spawned = true;
+      return { status: 0 };
+    };
+
+    expect(installProjectDependencies(workspace, fakeSpawn)).toBe(
+      "no-package-json",
+    );
+    expect(spawned).toBe(false);
+  });
+
+  it("refuses to build a workspace whose dependencies cannot be installed", () => {
+    const root = makeRoot({ "package.json": '{"name":"x","version":"1.0.0"}\n' });
+    const failingSpawn: SpawnSyncLike = () => ({ status: 1 });
+
+    let failure: unknown;
+    try {
+      createWorkspace(root, failingSpawn);
+    } catch (error) {
+      failure = error;
+    }
+
+    expect(failure).toBeInstanceOf(DependencyInstallError);
+    expect((failure as Error).message).toBe(
+      "dependencies could not be installed",
+    );
+  });
+});
 
 describe("parseReport", () => {
   it("flattens suites into per-test results with relative paths", () => {

@@ -136,6 +136,9 @@ function renderMarkdown(data) {
   lines.push("## Run details");
   lines.push("");
   const models = data.models.length > 0 ? data.models.map((model) => `\`${model}\``).join(", ") : "none";
+  if (data.failure !== void 0) {
+    lines.push(`- failure: ${data.failure}`);
+  }
   lines.push(`- Model reported by the provider: ${models}`);
   lines.push(`- tokens: ${data.usage.totalTokens}`);
   if (data.summary.repairAttempts > 0) {

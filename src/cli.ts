@@ -31,6 +31,7 @@ import { explicitModel } from "./config.js";
 import {
   buildReportData,
   renderReport,
+  summaryLine,
   type CaughtMutant,
   type DroppedTest,
   type MutantVerdict,
@@ -40,6 +41,7 @@ import {
 import { modulesDirectory } from "./deps.js";
 import {
   createWorkspace,
+  DependencyInstallError,
   removeWorkspace,
   runInWorkspace,
   verifyInWorkspace,
@@ -510,7 +512,59 @@ async function runCommand(
       process.stdout.write("nothing to add\n");
     }
     const runOptions: RunOptions = { sandbox, allowUnsandboxed };
-    const workspace = createWorkspace(root);
+    let workspace: string;
+    try {
+      workspace = createWorkspace(root);
+    } catch (error) {
+      if (!(error instanceof DependencyInstallError)) {
+        throw error;
+      }
+      // Stop before any model call: never generate tests into a workspace
+      // whose dependencies could not be installed.
+      const data = buildReportData({
+        generated: 0,
+        passOnHead: 0,
+        functionsMapped: functions.length,
+        verifiedTests: [],
+        dropped: 0,
+        failedBaseline: 0,
+        droppedTests: [],
+        mocked,
+        models: [],
+        providerModels: [],
+        truncated: 0,
+        usageByModel: {},
+        testRepairs: [],
+        skipped,
+        failure: error.message,
+        usage: {
+          promptTokens: 0,
+          completionTokens: 0,
+          reasoningTokens: 0,
+          totalTokens: 0,
+        },
+        durationMs: Date.now() - runStarted,
+        headResults: [],
+        mutantVerdicts: [],
+      });
+      process.stderr.write(`${error.message}\n`);
+      if (options.format === null) {
+        process.stdout.write(`${summaryLine(data.summary)}\n`);
+        process.stdout.write(`${runLogLine(data.runLog)}\n`);
+      } else {
+        const text = renderReport(data, options.format);
+        if (options.out === null) {
+          process.stdout.write(text.endsWith("\n") ? text : `${text}\n`);
+        } else {
+          writeFileSync(resolve(options.out), text);
+        }
+      }
+      const failureRunLog = process.env["TESTGAP_RUN_LOG"];
+      if (failureRunLog !== undefined && failureRunLog.length > 0) {
+        appendFileSync(failureRunLog, `${runLogLine(data.runLog)}\n`);
+      }
+      return 1;
+    }
     try {
       const human = options.format === null;
       const report = await generateTests(workspace, targets, generateOptions);

@@ -332,39 +332,85 @@ function configLoadError(output: string): string | null {
   return null;
 }
 
+/** Raised when the analysed project's dependencies cannot be installed. */
+export class DependencyInstallError extends Error {
+  constructor() {
+    super("dependencies could not be installed");
+    this.name = "DependencyInstallError";
+  }
+}
+
+/** Outcome of installing the analysed project's dependencies. */
+export type DependencyInstallOutcome =
+  | "installed"
+  | "no-package-json"
+  | "failed";
+
+/** Minimal spawnSync shape, injectable so tests can stub npm. */
+export type SpawnSyncLike = (
+  command: string,
+  args: readonly string[],
+  options: {
+    readonly cwd: string;
+    readonly encoding: "utf8";
+    readonly timeout: number;
+    readonly env: Record<string, string>;
+  },
+) => { readonly status: number | null };
+
+
 /**
  * Installs the analysed project's own dependencies inside a throwaway
  * workspace.
  *
  * Real projects need them for their tsconfig (which often extends a shared
  * config package), for their type declarations and at test runtime. The
- * install never runs lifecycle scripts. When it succeeds, links to the tool's
- * own Vitest are restored so generated tests keep resolving `vitest`.
+ * install never runs lifecycle scripts, and it passes --engine-strict=false
+ * (and npm_config_engine_strict=false) so a repository's .npmrc engine pins
+ * cannot block the install on this Node version. When it succeeds, links to
+ * the tool's own Vitest are restored so generated tests keep resolving
+ * `vitest`.
  */
-function installProjectDependencies(workspace: string): boolean {
+export function installProjectDependencies(
+  workspace: string,
+  spawn: SpawnSyncLike = spawnSync as unknown as SpawnSyncLike,
+): DependencyInstallOutcome {
   if (!existsSync(join(workspace, "package.json"))) {
-    return false;
+    return "no-package-json";
   }
   const env = {
     PATH: process.env["PATH"] ?? "/usr/local/bin:/usr/bin:/bin",
     HOME: workspace,
     npm_config_update_notifier: "false",
+    npm_config_engine_strict: "false",
   };
-  let install = spawnSync(
+  const options = {
+    cwd: workspace,
+    encoding: "utf8" as const,
+    timeout: 300_000,
+    env,
+  };
+  let install = spawn(
     "npm",
-    ["ci", "--ignore-scripts", "--no-audit", "--no-fund"],
-    { cwd: workspace, encoding: "utf8", timeout: 300_000, env },
+    ["ci", "--ignore-scripts", "--no-audit", "--no-fund", "--engine-strict=false"],
+    options,
   );
   if (install.status !== 0) {
     // Real projects do not always ship a lockfile; resolve from package.json.
-    install = spawnSync(
+    install = spawn(
       "npm",
-      ["install", "--ignore-scripts", "--no-audit", "--no-fund"],
-      { cwd: workspace, encoding: "utf8", timeout: 300_000, env },
+      [
+        "install",
+        "--ignore-scripts",
+        "--no-audit",
+        "--no-fund",
+        "--engine-strict=false",
+      ],
+      options,
     );
   }
   if (install.status !== 0) {
-    return false;
+    return "failed";
   }
   const nodeModules = join(workspace, "node_modules");
   for (const name of ["vitest", "typescript"]) {
@@ -375,7 +421,7 @@ function installProjectDependencies(workspace: string): boolean {
     rmSync(join(nodeModules, name), { recursive: true, force: true });
     symlinkSync(target, join(nodeModules, name), "dir");
   }
-  return true;
+  return "installed";
 }
 
 /**
@@ -383,7 +429,10 @@ function installProjectDependencies(workspace: string): boolean {
  * tool's own `node_modules` into it, so Vitest and the test imports resolve
  * without touching the original tree.
  */
-export function createWorkspace(root: string): string {
+export function createWorkspace(
+  root: string,
+  spawn: SpawnSyncLike = spawnSync as unknown as SpawnSyncLike,
+): string {
   const modules = modulesDirectory();
   if (!existsSync(modules)) {
     throw new Error("vitest is not installed for this package");
@@ -394,7 +443,11 @@ export function createWorkspace(root: string): string {
     filter: (source) => !EXCLUDED_DIRECTORIES.has(basename(source)),
   });
   symlinkSync(modules, join(workspace, "node_modules"), "dir");
-  installProjectDependencies(workspace);
+  if (installProjectDependencies(workspace, spawn) === "failed") {
+    // Never generate tests into a broken workspace.
+    rmSync(workspace, { recursive: true, force: true });
+    throw new DependencyInstallError();
+  }
   const targetConfig = findTargetConfig(workspace);
   if (targetConfig !== null) {
     linkSelfPackage(workspace, dirname(targetConfig));

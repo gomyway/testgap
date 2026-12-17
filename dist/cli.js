@@ -1464,6 +1464,7 @@ function buildRunLogEntry(source, functionsMapped) {
       id: skip.id,
       skip_reason: skip.skip_reason
     })),
+    ...source.failure === void 0 ? {} : { failure: source.failure },
     tests,
     repairAttempts: tests.reduce((sum, test) => sum + test.repair_attempts, 0),
     repairPasses: tests.reduce((sum, test) => sum + test.repair_passes, 0),
@@ -1541,6 +1542,7 @@ function buildReportData(facts) {
     costLabel: PRICE_LABEL,
     durationMs: facts.durationMs,
     version: packageVersion(),
+    ...facts.failure === void 0 ? {} : { failure: facts.failure },
     runLog: buildRunLogEntry(
       {
         models: facts.providerModels,
@@ -1555,6 +1557,7 @@ function buildReportData(facts) {
         truncated: facts.truncated,
         testRepairs: facts.testRepairs,
         ...facts.skipped === void 0 ? {} : { skipped: facts.skipped },
+        ...facts.failure === void 0 ? {} : { failure: facts.failure },
         ...facts.generationAttempts === void 0 ? {} : { attempts: facts.generationAttempts },
         ...facts.retryCount === void 0 ? {} : { retryCount: facts.retryCount }
       },
@@ -1639,6 +1642,9 @@ function renderMarkdown(data) {
   lines.push("## Run details");
   lines.push("");
   const models = data.models.length > 0 ? data.models.map((model) => `\`${model}\``).join(", ") : "none";
+  if (data.failure !== void 0) {
+    lines.push(`- failure: ${data.failure}`);
+  }
   lines.push(`- Model reported by the provider: ${models}`);
   lines.push(`- tokens: ${data.usage.totalTokens}`);
   if (data.summary.repairAttempts > 0) {
@@ -1667,7 +1673,8 @@ function renderJson(data) {
       costUsd: data.costUsd,
       costLabel: data.costLabel,
       durationMs: data.durationMs,
-      version: data.version
+      version: data.version,
+      ...data.failure === void 0 ? {} : { failure: data.failure }
     },
     null,
     2
@@ -2216,29 +2223,48 @@ function configLoadError(output) {
   }
   return null;
 }
-function installProjectDependencies(workspace) {
+var DependencyInstallError = class extends Error {
+  constructor() {
+    super("dependencies could not be installed");
+    this.name = "DependencyInstallError";
+  }
+};
+function installProjectDependencies(workspace, spawn = spawnSync3) {
   if (!existsSync5(join8(workspace, "package.json"))) {
-    return false;
+    return "no-package-json";
   }
   const env = {
     PATH: process.env["PATH"] ?? "/usr/local/bin:/usr/bin:/bin",
     HOME: workspace,
-    npm_config_update_notifier: "false"
+    npm_config_update_notifier: "false",
+    npm_config_engine_strict: "false"
   };
-  let install = spawnSync3(
+  const options = {
+    cwd: workspace,
+    encoding: "utf8",
+    timeout: 3e5,
+    env
+  };
+  let install = spawn(
     "npm",
-    ["ci", "--ignore-scripts", "--no-audit", "--no-fund"],
-    { cwd: workspace, encoding: "utf8", timeout: 3e5, env }
+    ["ci", "--ignore-scripts", "--no-audit", "--no-fund", "--engine-strict=false"],
+    options
   );
   if (install.status !== 0) {
-    install = spawnSync3(
+    install = spawn(
       "npm",
-      ["install", "--ignore-scripts", "--no-audit", "--no-fund"],
-      { cwd: workspace, encoding: "utf8", timeout: 3e5, env }
+      [
+        "install",
+        "--ignore-scripts",
+        "--no-audit",
+        "--no-fund",
+        "--engine-strict=false"
+      ],
+      options
     );
   }
   if (install.status !== 0) {
-    return false;
+    return "failed";
   }
   const nodeModules = join8(workspace, "node_modules");
   for (const name of ["vitest", "typescript"]) {
@@ -2249,9 +2275,9 @@ function installProjectDependencies(workspace) {
     rmSync4(join8(nodeModules, name), { recursive: true, force: true });
     symlinkSync(target, join8(nodeModules, name), "dir");
   }
-  return true;
+  return "installed";
 }
-function createWorkspace(root) {
+function createWorkspace(root, spawn = spawnSync3) {
   const modules = modulesDirectory();
   if (!existsSync5(modules)) {
     throw new Error("vitest is not installed for this package");
@@ -2262,7 +2288,10 @@ function createWorkspace(root) {
     filter: (source) => !EXCLUDED_DIRECTORIES.has(basename2(source))
   });
   symlinkSync(modules, join8(workspace, "node_modules"), "dir");
-  installProjectDependencies(workspace);
+  if (installProjectDependencies(workspace, spawn) === "failed") {
+    rmSync4(workspace, { recursive: true, force: true });
+    throw new DependencyInstallError();
+  }
   const targetConfig = findTargetConfig(workspace);
   if (targetConfig !== null) {
     linkSelfPackage(workspace, dirname5(targetConfig));
@@ -2816,7 +2845,62 @@ async function runCommand(command, options, root, diffText) {
       process.stdout.write("nothing to add\n");
     }
     const runOptions = { sandbox, allowUnsandboxed };
-    const workspace = createWorkspace(root);
+    let workspace;
+    try {
+      workspace = createWorkspace(root);
+    } catch (error) {
+      if (!(error instanceof DependencyInstallError)) {
+        throw error;
+      }
+      const data = buildReportData({
+        generated: 0,
+        passOnHead: 0,
+        functionsMapped: functions.length,
+        verifiedTests: [],
+        dropped: 0,
+        failedBaseline: 0,
+        droppedTests: [],
+        mocked,
+        models: [],
+        providerModels: [],
+        truncated: 0,
+        usageByModel: {},
+        testRepairs: [],
+        skipped,
+        failure: error.message,
+        usage: {
+          promptTokens: 0,
+          completionTokens: 0,
+          reasoningTokens: 0,
+          totalTokens: 0
+        },
+        durationMs: Date.now() - runStarted,
+        headResults: [],
+        mutantVerdicts: []
+      });
+      process.stderr.write(`${error.message}
+`);
+      if (options.format === null) {
+        process.stdout.write(`${summaryLine(data.summary)}
+`);
+        process.stdout.write(`${runLogLine(data.runLog)}
+`);
+      } else {
+        const text = renderReport(data, options.format);
+        if (options.out === null) {
+          process.stdout.write(text.endsWith("\n") ? text : `${text}
+`);
+        } else {
+          writeFileSync4(resolve2(options.out), text);
+        }
+      }
+      const failureRunLog = process.env["TESTGAP_RUN_LOG"];
+      if (failureRunLog !== void 0 && failureRunLog.length > 0) {
+        appendFileSync(failureRunLog, `${runLogLine(data.runLog)}
+`);
+      }
+      return 1;
+    }
     try {
       const human = options.format === null;
       const report = await generateTests(workspace, targets, generateOptions);

@@ -104,6 +104,8 @@ export interface ReportData {
   readonly durationMs: number;
   readonly version: string;
   readonly runLog: RunLogEntry;
+  /** A run-level failure recorded instead of generation, when one happened. */
+  readonly failure?: string;
 }
 
 /** Raw facts the CLI collects while running. */
@@ -130,6 +132,8 @@ export interface ReportFacts {
   readonly testRepairs: readonly RunLogTest[];
   /** Mapped functions that were not sent to the model, with their reasons. */
   readonly skipped?: readonly RunLogSkip[];
+  /** A run-level failure recorded instead of generation, when one happened. */
+  readonly failure?: string;
   /** Every provider attempt made by generation calls, in order. */
   readonly generationAttempts?: readonly RunLogAttempt[];
   /** Retries inside generation calls; all attempts count as one generation. */
@@ -205,6 +209,7 @@ export function buildReportData(facts: ReportFacts): ReportData {
     costLabel: PRICE_LABEL,
     durationMs: facts.durationMs,
     version: packageVersion(),
+    ...(facts.failure === undefined ? {} : { failure: facts.failure }),
     runLog: buildRunLogEntry(
       {
         models: facts.providerModels,
@@ -219,6 +224,7 @@ export function buildReportData(facts: ReportFacts): ReportData {
         truncated: facts.truncated,
         testRepairs: facts.testRepairs,
         ...(facts.skipped === undefined ? {} : { skipped: facts.skipped }),
+        ...(facts.failure === undefined ? {} : { failure: facts.failure }),
         ...(facts.generationAttempts === undefined
           ? {}
           : { attempts: facts.generationAttempts }),
@@ -321,6 +327,9 @@ export function renderMarkdown(data: ReportData): string {
     data.models.length > 0
       ? data.models.map((model) => `\`${model}\``).join(", ")
       : "none";
+  if (data.failure !== undefined) {
+    lines.push(`- failure: ${data.failure}`);
+  }
   lines.push(`- Model reported by the provider: ${models}`);
   lines.push(`- tokens: ${data.usage.totalTokens}`);
   if (data.summary.repairAttempts > 0) {
@@ -352,6 +361,7 @@ export function renderJson(data: ReportData): string {
       costLabel: data.costLabel,
       durationMs: data.durationMs,
       version: data.version,
+      ...(data.failure === undefined ? {} : { failure: data.failure }),
     },
     null,
     2,

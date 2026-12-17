@@ -156,6 +156,83 @@ describe("cli entry", () => {
   );
 });
 
+describe("cli run dependency install", () => {
+  const PASSING_ADD = [
+    'import { expect, it } from "vitest";',
+    'import { add } from "../src/math.js";',
+    "",
+    'it("adds", () => {',
+    "  expect(add(1, 2)).toBe(3);",
+    "});",
+    "",
+  ].join("\n");
+
+  it(
+    "stops before any model call when workspace dependencies cannot be installed",
+    async () => {
+      delete process.env["FIREWORKS_API_KEY"];
+      const { root, diffPath, mockPath } = makeProject(PASSING_ADD);
+      // An unparsable package.json makes npm ci and npm install fail fast
+      // without any network access.
+      writeFileSync(join(root, "package.json"), "{ not json\n");
+
+      const code = await main([
+        "run",
+        "--diff",
+        diffPath,
+        "--root",
+        root,
+        "--mock",
+        mockPath,
+      ]);
+
+      expect(code).toBe(1);
+      expect(stdout()).not.toContain("wrote ");
+      expect(stderr()).toContain("dependencies could not be installed");
+      const logLine = stdout()
+        .split("\n")
+        .find((line) => line.startsWith("{"));
+      expect(JSON.parse(logLine ?? "{}")).toMatchObject({
+        failure: "dependencies could not be installed",
+        testsGenerated: 0,
+        functionsMapped: 1,
+      });
+    },
+    120_000,
+  );
+
+  it(
+    "records the dependency failure in the report as well",
+    async () => {
+      delete process.env["FIREWORKS_API_KEY"];
+      const { root, diffPath, mockPath } = makeProject(PASSING_ADD);
+      writeFileSync(join(root, "package.json"), "{ not json\n");
+
+      const code = await main([
+        "run",
+        "--diff",
+        diffPath,
+        "--root",
+        root,
+        "--mock",
+        mockPath,
+        "--format",
+        "json",
+      ]);
+
+      expect(code).toBe(1);
+      const report = JSON.parse(stdout()) as {
+        failure?: string;
+        runLog?: { failure?: string; testsGenerated?: number };
+      };
+      expect(report.failure).toBe("dependencies could not be installed");
+      expect(report.runLog?.failure).toBe("dependencies could not be installed");
+      expect(report.runLog?.testsGenerated).toBe(0);
+    },
+    120_000,
+  );
+});
+
 describe("cli run skips", () => {
   it(
     "prints and records why a tested function is not sent to the model",
