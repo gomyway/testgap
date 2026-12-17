@@ -40,11 +40,69 @@ export interface ChangedFunction {
 }
 
 const SOURCE_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts"] as const;
-const TEST_FILE = /\.(test|spec)\.(ts|tsx|mts|cts)$/;
 
-/** Whether a path looks like a test file. */
+/** Name segments that mark a file as a test file (`*.test.*`, `*.spec.*`). */
+const TEST_NAME_SEGMENTS = new Set(["test", "spec", "test-prop", "test-d"]);
+
+/** Folder segments that hold tests or test-support code. */
+const TEST_FOLDERS = new Set(["__tests__", "test", "tests"]);
+
+/** Setup and configuration files of the test runners. */
+const TEST_SETUP_PREFIXES = [
+  "vitest.config",
+  "vitest.setup",
+  "jest.config",
+  "jest.setup",
+  "jest.teardown",
+  "setupTests",
+];
+
+function toPosix(path: string): string {
+  return path.split("\\").join("/");
+}
+
+/**
+ * Whether a path looks like a test file: `name.test.*`, `name.spec.*`,
+ * `name.test-prop.*` or `name.test-d.*`.
+ */
 export function isTestFile(path: string): boolean {
-  return TEST_FILE.test(path);
+  const parts = toPosix(path).split("/").pop()?.split(".") ?? [];
+  if (parts.length < 2) {
+    return false;
+  }
+  // The final part is the extension; a test segment needs a name part before
+  // it, so a plain `test.ts` is not treated as a test file.
+  parts.pop();
+  const firstTestSegment = parts.findIndex((part) =>
+    TEST_NAME_SEGMENTS.has(part),
+  );
+  return firstTestSegment > 0;
+}
+
+/**
+ * Whether a path is a test or test-support file and must never be mapped as
+ * changed source: test files (`*.test.*`, `*.spec.*`, `*.test-prop.*`,
+ * `*.test-d.*`), anything under `__tests__/`, `test/` or `tests/` folders,
+ * and vitest or jest setup files. Test helpers live in these files; mapping
+ * them as source only produces tests that test the helpers.
+ */
+export function isTestSupportFile(path: string): boolean {
+  const posix = toPosix(path);
+  if (isTestFile(posix)) {
+    return true;
+  }
+  const segments = posix.split("/");
+  const basename = segments[segments.length - 1] ?? "";
+  if (
+    segments.some(
+      (segment, index) =>
+        index < segments.length - 1 && TEST_FOLDERS.has(segment),
+    ) ||
+    TEST_SETUP_PREFIXES.some((prefix) => basename.startsWith(prefix))
+  ) {
+    return true;
+  }
+  return false;
 }
 
 /** Whether a path is a TypeScript source file. */
@@ -201,7 +259,8 @@ export function intersectsRanges(
  * Returns the exported functions the diff touches, read from the new side of
  * each changed file under `root`.
  *
- * Test files are skipped: they are the thing doing the testing. For a hunk
+ * Test and test-support files are skipped: they are the thing doing the
+ * testing (or helping it), never the source under test. For a hunk
  * that only deletes lines the new side has no added range to anchor on, so the
  * removed range is used instead, which is close enough for deletion-only
  * edits inside a function body.
@@ -213,7 +272,7 @@ export function changedFunctions(
   const found: ChangedFunction[] = [];
   for (const file of diff) {
     const path = file.newPath;
-    if (path === null || !isSourceFile(path) || isTestFile(path)) {
+    if (path === null || !isSourceFile(path) || isTestSupportFile(path)) {
       continue;
     }
     const ranges =

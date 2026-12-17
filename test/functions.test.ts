@@ -1,4 +1,12 @@
-import { readFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { parseUnifiedDiff } from "../src/diff.js";
@@ -6,6 +14,7 @@ import {
   changedFunctions,
   extractFunctions,
   intersectsRanges,
+  isTestSupportFile,
 } from "../src/functions.js";
 
 const fixtureRoot = fileURLToPath(new URL("../fixtures/basic/head", import.meta.url));
@@ -34,6 +43,73 @@ describe("changedFunctions on the basic fixture PR", () => {
     const functions = changedFunctions(fixtureRoot, parseUnifiedDiff(fixtureDiff));
 
     expect(functions.some((func) => func.file.endsWith(".test.ts"))).toBe(false);
+  });
+});
+
+describe("test and test-support files are never mapped as source", () => {
+  const files: Record<string, string> = {
+    "src/plain.ts":
+      "export function plain(a: number): number {\n  return a + 1;\n}\n",
+    "helper.test-prop.ts":
+      "export function propertyHelper(a: number): number {\n  return a;\n}\n",
+    "src/foo.spec.tsx":
+      "export function specHelper(a: number): number {\n  return a;\n}\n",
+    "src/index.test-d.ts":
+      "export function typeHelper(a: number): number {\n  return a;\n}\n",
+    "__tests__/util.ts":
+      "export function testFolderHelper(a: number): number {\n  return a;\n}\n",
+    "test/fixture.ts":
+      "export function testDirHelper(a: number): number {\n  return a;\n}\n",
+    "tests/setup.ts":
+      "export function testsDirHelper(a: number): number {\n  return a;\n}\n",
+    "vitest.config.ts":
+      "export function vitestSetup(a: number): number {\n  return a;\n}\n",
+    "jest.setup.ts":
+      "export function jestSetup(a: number): number {\n  return a;\n}\n",
+  };
+
+  it("flags test and test-support paths, not plain source", () => {
+    expect(isTestSupportFile("helper.test-prop.ts")).toBe(true);
+    expect(isTestSupportFile("src/foo.test.ts")).toBe(true);
+    expect(isTestSupportFile("src/foo.spec.tsx")).toBe(true);
+    expect(isTestSupportFile("src/index.test-d.ts")).toBe(true);
+    expect(isTestSupportFile("__tests__/util.ts")).toBe(true);
+    expect(isTestSupportFile("test/fixture.ts")).toBe(true);
+    expect(isTestSupportFile("tests/setup.ts")).toBe(true);
+    expect(isTestSupportFile("vitest.config.ts")).toBe(true);
+    expect(isTestSupportFile("jest.setup.ts")).toBe(true);
+    expect(isTestSupportFile("src/plain.ts")).toBe(false);
+    expect(isTestSupportFile("src/attest.ts")).toBe(false);
+  });
+
+  it("maps only the real source file out of a diff touching test helpers", () => {
+    const root = mkdtempSync(join(tmpdir(), "testgap-map-"));
+    try {
+      const chunks: string[] = [];
+      for (const [path, content] of Object.entries(files)) {
+        const full = join(root, path);
+        mkdirSync(join(full, ".."), { recursive: true });
+        writeFileSync(full, content);
+        const lines = content.trimEnd().split("\n");
+        chunks.push(
+          `diff --git a/${path} b/${path}`,
+          "new file mode 100644",
+          "--- /dev/null",
+          `+++ b/${path}`,
+          `@@ -0,0 +1,${lines.length} @@`,
+          ...lines.map((line) => `+${line}`),
+          "",
+        );
+      }
+      const functions = changedFunctions(
+        root,
+        parseUnifiedDiff(chunks.join("\n")),
+      );
+
+      expect(functions.map((func) => func.id)).toEqual(["src/plain.ts#plain"]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 

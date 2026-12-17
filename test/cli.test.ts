@@ -156,6 +156,162 @@ describe("cli entry", () => {
   );
 });
 
+describe("cli run skips", () => {
+  it(
+    "prints and records why a tested function is not sent to the model",
+    async () => {
+      delete process.env["FIREWORKS_API_KEY"];
+      const source = [
+        "export function add(a: number, b: number): number {",
+        "  return a + b;",
+        "}",
+        "",
+        "export function sub(a: number, b: number): number {",
+        "  return a - b;",
+        "}",
+        "",
+      ].join("\n");
+      const existingTest = [
+        'import { expect, it } from "vitest";',
+        'import { add } from "./math.js";',
+        "",
+        'it("adds", () => {',
+        "  expect(add(1, 2)).toBe(3);",
+        "});",
+        "",
+      ].join("\n");
+      const root = mkdtempSync(join(tmpdir(), "testgap-cli-"));
+      temporaryRoots.push(root);
+      mkdirSync(join(root, "src"), { recursive: true });
+      writeFileSync(join(root, "src/math.ts"), source);
+      writeFileSync(join(root, "src/math.test.ts"), existingTest);
+      const diffPath = join(root, "pr.diff");
+      const lines = source.trimEnd().split("\n");
+      writeFileSync(
+        diffPath,
+        [
+          "diff --git a/src/math.ts b/src/math.ts",
+          "new file mode 100644",
+          "--- /dev/null",
+          "+++ b/src/math.ts",
+          `@@ -0,0 +1,${lines.length} @@`,
+          ...lines.map((line) => `+${line}`),
+          "",
+        ].join("\n"),
+      );
+      const subTest = [
+        'import { describe, expect, it } from "vitest";',
+        'import { sub } from "../src/math.js";',
+        "",
+        'describe("sub", () => {',
+        '  it("subtracts", () => {',
+        "    expect(sub(3, 1)).toBe(2);",
+        "  });",
+        "});",
+        "",
+      ].join("\n");
+      const mockPath = join(root, "mock.json");
+      writeFileSync(
+        mockPath,
+        JSON.stringify({ responses: [chatResponse(subTest)] }),
+      );
+
+      const code = await main([
+        "run",
+        "--diff",
+        diffPath,
+        "--root",
+        root,
+        "--mock",
+        mockPath,
+      ]);
+
+      expect(code).toBe(0);
+      expect(stdout()).toContain("skipped src/math.ts#add (tested)");
+      const logLine = stdout()
+        .split("\n")
+        .find((line) => line.startsWith("{"));
+      expect(JSON.parse(logLine ?? "{}")).toMatchObject({
+        skipped: [{ id: "src/math.ts#add", skip_reason: "tested" }],
+      });
+    },
+    120_000,
+  );
+
+  it(
+    "prints and records the max-functions skip reason",
+    async () => {
+      delete process.env["FIREWORKS_API_KEY"];
+      const source = [
+        "export function add(a: number, b: number): number {",
+        "  return a + b;",
+        "}",
+        "",
+        "export function sub(a: number, b: number): number {",
+        "  return a - b;",
+        "}",
+        "",
+      ].join("\n");
+      const root = mkdtempSync(join(tmpdir(), "testgap-cli-"));
+      temporaryRoots.push(root);
+      mkdirSync(join(root, "src"), { recursive: true });
+      writeFileSync(join(root, "src/math.ts"), source);
+      const diffPath = join(root, "pr.diff");
+      const lines = source.trimEnd().split("\n");
+      writeFileSync(
+        diffPath,
+        [
+          "diff --git a/src/math.ts b/src/math.ts",
+          "new file mode 100644",
+          "--- /dev/null",
+          "+++ b/src/math.ts",
+          `@@ -0,0 +1,${lines.length} @@`,
+          ...lines.map((line) => `+${line}`),
+          "",
+        ].join("\n"),
+      );
+      const addTest = [
+        'import { describe, expect, it } from "vitest";',
+        'import { add } from "../src/math.js";',
+        "",
+        'describe("add", () => {',
+        '  it("adds", () => {',
+        "    expect(add(1, 2)).toBe(3);",
+        "  });",
+        "});",
+        "",
+      ].join("\n");
+      const mockPath = join(root, "mock.json");
+      writeFileSync(
+        mockPath,
+        JSON.stringify({ responses: [chatResponse(addTest)] }),
+      );
+
+      const code = await main([
+        "run",
+        "--diff",
+        diffPath,
+        "--root",
+        root,
+        "--mock",
+        mockPath,
+        "--max-functions",
+        "1",
+      ]);
+
+      expect(code).toBe(0);
+      expect(stdout()).toContain("skipped src/math.ts#sub (max-functions)");
+      const logLine = stdout()
+        .split("\n")
+        .find((line) => line.startsWith("{"));
+      expect(JSON.parse(logLine ?? "{}")).toMatchObject({
+        skipped: [{ id: "src/math.ts#sub", skip_reason: "max-functions" }],
+      });
+    },
+    120_000,
+  );
+});
+
 describe("cli run repair", () => {
   it(
     "repairs a type error once in mock mode with a canned repair",

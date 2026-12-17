@@ -128,6 +128,30 @@ describe("buildRunLogEntry", () => {
     });
   });
 
+  it("records skipped mapped functions with their reasons", () => {
+    const entry = buildRunLogEntry(
+      {
+        ...BASE,
+        skipped: [
+          { id: "src/a.ts#a", skip_reason: "tested" },
+          { id: "src/b.ts#b", skip_reason: "max-functions" },
+        ],
+      },
+      2,
+    );
+
+    expect(entry.skipped).toEqual([
+      { id: "src/a.ts#a", skip_reason: "tested" },
+      { id: "src/b.ts#b", skip_reason: "max-functions" },
+    ]);
+    expect(JSON.parse(runLogLine(entry))).toMatchObject({
+      skipped: [
+        { id: "src/a.ts#a", skip_reason: "tested" },
+        { id: "src/b.ts#b", skip_reason: "max-functions" },
+      ],
+    });
+  });
+
   it("is one JSON line", () => {
     const line = runLogLine(buildRunLogEntry(BASE, 1));
 

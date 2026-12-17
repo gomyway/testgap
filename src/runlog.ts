@@ -23,6 +23,14 @@ export interface RunLogAttempt {
   readonly tokens: number;
 }
 
+/** One mapped function that was not sent to the model, and why. */
+export interface RunLogSkip {
+  /** Function id of the mapped function. */
+  readonly id: string;
+  /** Why no model request was made: `tested` or `max-functions`. */
+  readonly skip_reason: string;
+}
+
 /** One per-test repair outcome, as recorded in the run log. */
 export interface RunLogTest {
   /** Function id of the generated test. */
@@ -58,6 +66,8 @@ export interface RunLogSource {
   readonly truncated: number;
   /** Per-test repair outcomes, one entry per generated-test attempt. */
   readonly testRepairs: readonly RunLogTest[];
+  /** Mapped functions that were not sent to the model, with their reasons. */
+  readonly skipped?: readonly RunLogSkip[];
   /** Every provider attempt made by generation calls, in order. */
   readonly attempts?: readonly RunLogAttempt[];
   /** Retries inside generation calls (attempts beyond the first per call). */
@@ -90,6 +100,8 @@ export interface RunLogEntry {
   readonly truncated: number;
   /** Per-test repair records: `repair_attempts`, `repair_passes`, `repaired`. */
   readonly tests: readonly RunLogTest[];
+  /** Mapped functions that were not sent to the model, with their reasons. */
+  readonly skipped: readonly RunLogSkip[];
   /** Tests for which a type-error repair pass ran. */
   readonly repairAttempts: number;
   /** Total repair passes run across all tests (at most 2 per test). */
@@ -144,6 +156,10 @@ export function buildRunLogEntry(
     mutationScore: mutationScore(source.mutantVerdicts),
     droppedTests: source.summary.dropped,
     truncated: source.truncated,
+    skipped: (source.skipped ?? []).map((skip) => ({
+      id: skip.id,
+      skip_reason: skip.skip_reason,
+    })),
     tests,
     repairAttempts: tests.reduce((sum, test) => sum + test.repair_attempts, 0),
     repairPasses: tests.reduce((sum, test) => sum + test.repair_passes, 0),

@@ -183,9 +183,43 @@ import { readFileSync } from "fs";
 import { join } from "path";
 import * as ts from "typescript";
 var SOURCE_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts"];
-var TEST_FILE = /\.(test|spec)\.(ts|tsx|mts|cts)$/;
+var TEST_NAME_SEGMENTS = /* @__PURE__ */ new Set(["test", "spec", "test-prop", "test-d"]);
+var TEST_FOLDERS = /* @__PURE__ */ new Set(["__tests__", "test", "tests"]);
+var TEST_SETUP_PREFIXES = [
+  "vitest.config",
+  "vitest.setup",
+  "jest.config",
+  "jest.setup",
+  "jest.teardown",
+  "setupTests"
+];
+function toPosix(path) {
+  return path.split("\\").join("/");
+}
 function isTestFile(path) {
-  return TEST_FILE.test(path);
+  const parts = toPosix(path).split("/").pop()?.split(".") ?? [];
+  if (parts.length < 2) {
+    return false;
+  }
+  parts.pop();
+  const firstTestSegment = parts.findIndex(
+    (part) => TEST_NAME_SEGMENTS.has(part)
+  );
+  return firstTestSegment > 0;
+}
+function isTestSupportFile(path) {
+  const posix = toPosix(path);
+  if (isTestFile(posix)) {
+    return true;
+  }
+  const segments = posix.split("/");
+  const basename3 = segments[segments.length - 1] ?? "";
+  if (segments.some(
+    (segment, index) => index < segments.length - 1 && TEST_FOLDERS.has(segment)
+  ) || TEST_SETUP_PREFIXES.some((prefix) => basename3.startsWith(prefix))) {
+    return true;
+  }
+  return false;
 }
 function isSourceFile(path) {
   return SOURCE_EXTENSIONS.some((extension) => path.endsWith(extension));
@@ -287,7 +321,7 @@ function changedFunctions(root, diff) {
   const found = [];
   for (const file of diff) {
     const path = file.newPath;
-    if (path === null || !isSourceFile(path) || isTestFile(path)) {
+    if (path === null || !isSourceFile(path) || isTestSupportFile(path)) {
       continue;
     }
     const ranges = file.addedRanges.length > 0 ? file.addedRanges : file.removedRanges;
@@ -553,7 +587,7 @@ var SKIP_DIRECTORIES = /* @__PURE__ */ new Set([
   "coverage",
   ".testgap"
 ]);
-function toPosix(path) {
+function toPosix2(path) {
   return path.split(sep).join("/");
 }
 function walkFiles(directory) {
@@ -562,18 +596,18 @@ function walkFiles(directory) {
     withFileTypes: true
   });
   return entries.filter((entry2) => entry2.isFile()).map((entry2) => join2(entry2.parentPath, entry2.name)).filter(
-    (path) => !toPosix(path).split("/").some((segment) => SKIP_DIRECTORIES.has(segment))
+    (path) => !toPosix2(path).split("/").some((segment) => SKIP_DIRECTORIES.has(segment))
   );
 }
 function findTestFiles(root) {
-  return walkFiles(root).map((path) => toPosix(relative(root, path))).filter((path) => isTestFile(path)).sort();
+  return walkFiles(root).map((path) => toPosix2(relative(root, path))).filter((path) => isTestFile(path)).sort();
 }
 function resolveModulePath(root, fromFile, specifier) {
   if (!specifier.startsWith(".")) {
     return null;
   }
   let base = normalize(join2(dirname(fromFile), specifier));
-  base = toPosix(base);
+  base = toPosix2(base);
   const stripped = base.replace(/\.(m|c)?jsx?$/, "");
   const candidates = [
     stripped,
@@ -698,7 +732,7 @@ function analyzeUsage(root, functions) {
 // src/generate.ts
 var MAX_ATTEMPTS = 3;
 var SAMPLE_MAX_LINES = 60;
-function toPosix2(path) {
+function toPosix3(path) {
   return path.split(sep2).join("/");
 }
 function slug(value) {
@@ -710,7 +744,7 @@ function generatedTestPath(func, siblings = [func]) {
     (other) => other.id !== func.id && other.name === func.name
   );
   const fileName = collision ? `${safe}__${slug(func.id)}.testgap.test.ts` : `${safe}.testgap.test.ts`;
-  return toPosix2(join3(".testgap", fileName));
+  return toPosix3(join3(".testgap", fileName));
 }
 function resolveTestPaths(functions) {
   const paths = /* @__PURE__ */ new Map();
@@ -721,7 +755,7 @@ function resolveTestPaths(functions) {
 }
 function importSpecifierFor(func, testPath) {
   const moduleJs = `${func.file.replace(/\.(m|c)?tsx?$/, "")}.js`;
-  const rel = toPosix2(relative2(dirname2(testPath), moduleJs));
+  const rel = toPosix3(relative2(dirname2(testPath), moduleJs));
   return rel.startsWith(".") ? rel : `./${rel}`;
 }
 function stripFences(text) {
@@ -848,7 +882,7 @@ function collectRepairDeclarations(root, testPath, testSource, errors) {
   if (names.length === 0) {
     return "";
   }
-  const visited = /* @__PURE__ */ new Set([toPosix2(testPath)]);
+  const visited = /* @__PURE__ */ new Set([toPosix3(testPath)]);
   const queue = [];
   const enqueue = (sourceFile, fromFile, depth) => {
     if (depth >= REPAIR_IMPORT_DEPTH) {
@@ -863,7 +897,7 @@ function collectRepairDeclarations(root, testPath, testSource, errors) {
       if (resolved === null) {
         continue;
       }
-      const relativePath = toPosix2(relative2(root, resolved));
+      const relativePath = toPosix3(relative2(root, resolved));
       if (!visited.has(relativePath)) {
         visited.add(relativePath);
         queue.push({ file: relativePath, depth: depth + 1 });
@@ -1426,6 +1460,10 @@ function buildRunLogEntry(source, functionsMapped) {
     mutationScore: mutationScore(source.mutantVerdicts),
     droppedTests: source.summary.dropped,
     truncated: source.truncated,
+    skipped: (source.skipped ?? []).map((skip) => ({
+      id: skip.id,
+      skip_reason: skip.skip_reason
+    })),
     tests,
     repairAttempts: tests.reduce((sum, test) => sum + test.repair_attempts, 0),
     repairPasses: tests.reduce((sum, test) => sum + test.repair_passes, 0),
@@ -1516,6 +1554,7 @@ function buildReportData(facts) {
         mutantVerdicts: facts.mutantVerdicts,
         truncated: facts.truncated,
         testRepairs: facts.testRepairs,
+        ...facts.skipped === void 0 ? {} : { skipped: facts.skipped },
         ...facts.generationAttempts === void 0 ? {} : { attempts: facts.generationAttempts },
         ...facts.retryCount === void 0 ? {} : { retryCount: facts.retryCount }
       },
@@ -2025,7 +2064,7 @@ var IsolationError = class extends Error {
     this.name = "IsolationError";
   }
 };
-function toPosix3(path) {
+function toPosix4(path) {
   return path.split(sep3).join("/");
 }
 function statusOf(value) {
@@ -2038,7 +2077,7 @@ function statusOf(value) {
   return "failed";
 }
 function relativeFile(root, name) {
-  return name === void 0 ? "" : toPosix3(relative3(root, name));
+  return name === void 0 ? "" : toPosix4(relative3(root, name));
 }
 function parseReport(raw, root) {
   const report = JSON.parse(raw);
@@ -2149,7 +2188,7 @@ function linkSelfPackage(workspace, packageRoot2) {
   }
 }
 function writeWrapperConfig(workspace, targetConfig) {
-  const relativeConfig = toPosix3(relative3(workspace, targetConfig));
+  const relativeConfig = toPosix4(relative3(workspace, targetConfig));
   const specifier = relativeConfig.startsWith(".") ? relativeConfig : `./${relativeConfig}`;
   const content = `import { defineConfig, mergeConfig } from "vitest/config";
 import target from "${specifier}";
@@ -2689,6 +2728,19 @@ async function runCommand(command, options, root, diffText) {
   const usage = analyzeUsage(root, functions);
   const allTargets = usage.filter((entry2) => !entry2.tested).map((entry2) => entry2.function);
   const targets = options.maxFunctions === null ? allTargets : allTargets.slice(0, options.maxFunctions);
+  const targetIds = new Set(targets.map((func) => func.id));
+  const skipped = usage.filter((entry2) => !targetIds.has(entry2.function.id)).map((entry2) => ({
+    id: entry2.function.id,
+    skip_reason: entry2.tested ? "tested" : "max-functions"
+  }));
+  if (command !== "functions" && command !== "analyze") {
+    if (options.format === null || command === "generate") {
+      for (const skip of skipped) {
+        process.stdout.write(`skipped ${skip.id} (${skip.skip_reason})
+`);
+      }
+    }
+  }
   const { chat, mocked } = await makeChat(options);
   const live = !mocked;
   const explicit = options.model ?? explicitModel();
@@ -2938,6 +2990,7 @@ async function runCommand(command, options, root, diffText) {
           ...test,
           runner_config_error: runnerConfigByTest.get(test.id) ?? null
         })),
+        skipped,
         generationAttempts: report.generationAttempts,
         retryCount: report.retryCount,
         usage: report.usage,

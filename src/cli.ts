@@ -412,6 +412,22 @@ async function runCommand(
     options.maxFunctions === null
       ? allTargets
       : allTargets.slice(0, options.maxFunctions);
+  // Every mapped function that is not sent to the model gets a recorded
+  // reason: it is already tested, or it fell beyond the --max-functions limit.
+  const targetIds = new Set(targets.map((func) => func.id));
+  const skipped = usage
+    .filter((entry) => !targetIds.has(entry.function.id))
+    .map((entry) => ({
+      id: entry.function.id,
+      skip_reason: entry.tested ? "tested" : "max-functions",
+    }));
+  if (command !== "functions" && command !== "analyze") {
+    if (options.format === null || command === "generate") {
+      for (const skip of skipped) {
+        process.stdout.write(`skipped ${skip.id} (${skip.skip_reason})\n`);
+      }
+    }
+  }
   const { chat, mocked } = await makeChat(options);
   const live = !mocked;
   const explicit = options.model ?? explicitModel();
@@ -679,6 +695,7 @@ async function runCommand(
           ...test,
           runner_config_error: runnerConfigByTest.get(test.id) ?? null,
         })),
+        skipped,
         generationAttempts: report.generationAttempts,
         retryCount: report.retryCount,
         usage: report.usage,
