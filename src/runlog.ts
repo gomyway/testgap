@@ -1,3 +1,5 @@
+import { closeSync, fsyncSync, openSync, writeSync } from "node:fs";
+
 /**
  * One-line log of the model work in a run.
  *
@@ -8,6 +10,62 @@
  * tree, the mutation score and how many tests were dropped, plus per-test
  * `repair_attempts` and `repaired` records with their totals.
  */
+
+/** One incremental run-log event, written as its own JSON line. */
+export interface RunLogEvent {
+  readonly event: string;
+  readonly time: string;
+  readonly [field: string]: unknown;
+}
+
+/**
+ * Appends one JSON line per event to the run log, flushing as it happens.
+ *
+ * Every append is written and fsynced immediately, so a crash still leaves
+ * every line written so far in the file. A broken or unwritable log path is
+ * ignored: logging must never break the run.
+ */
+export class RunLogStream {
+  private fd: number | null = null;
+
+  constructor(readonly target: string) {}
+
+  private descriptor(): number | null {
+    if (this.fd === null) {
+      try {
+        this.fd = openSync(this.target, "a");
+      } catch {
+        return null;
+      }
+    }
+    return this.fd;
+  }
+
+  /** Appends one line for `value` and flushes it to disk. */
+  append(value: object): void {
+    const fd = this.descriptor();
+    if (fd === null) {
+      return;
+    }
+    try {
+      writeSync(fd, `${JSON.stringify(value)}\n`);
+      fsyncSync(fd);
+    } catch {
+      // A broken log must never break the run.
+    }
+  }
+
+  close(): void {
+    if (this.fd !== null) {
+      try {
+        closeSync(this.fd);
+      } catch {
+        // Already closed or broken; nothing to do.
+      }
+      this.fd = null;
+    }
+  }
+}
 
 /** One mutant and whether a kept test caught it. */
 interface VerdictLike {

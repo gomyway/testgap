@@ -34,6 +34,18 @@ function runGit(root: string, args: readonly string[]): string {
 }
 
 /** Returns the unified diff for `base...head` (merge-base comparison). */
+/** Counts the tracked files in the repository at `root`, or null when it is not a git repository. */
+export function trackedFileCount(root: string): number | null {
+  const result = spawnSync("git", ["-C", root, "ls-files"], {
+    maxBuffer: 512 * 1024 * 1024,
+  });
+  if (result.status !== 0) {
+    return null;
+  }
+  const listed = `${result.stdout ?? ""}`.trim();
+  return listed.length === 0 ? 0 : listed.split("\n").length;
+}
+
 export function gitDiff(root: string, base: string, head: string): string {
   return runGit(root, [
     "diff",

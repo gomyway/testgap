@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 // src/cli.ts
-import { appendFileSync, readFileSync as readFileSync6, realpathSync, rmSync as rmSync5, writeFileSync as writeFileSync4 } from "fs";
+import { readFileSync as readFileSync6, realpathSync, rmSync as rmSync5, writeFileSync as writeFileSync4 } from "fs";
 import { dirname as dirname6, join as join9, resolve as resolve2 } from "path";
 import { fileURLToPath as fileURLToPath2, pathToFileURL } from "url";
 
@@ -365,6 +365,16 @@ function modelId() {
 function explicitModel() {
   const configured = process.env["TESTGAP_MODEL"];
   return configured !== void 0 && configured.length > 0 ? configured : null;
+}
+var DEFAULT_MAX_TRACKED_FILES = 2e3;
+function maxTrackedFiles() {
+  const configured = Number(process.env["TESTGAP_MAX_TRACKED_FILES"]);
+  return Number.isInteger(configured) && configured > 0 ? configured : DEFAULT_MAX_TRACKED_FILES;
+}
+var DEFAULT_MAX_OLD_SPACE_MB = 2048;
+function maxOldSpaceMb() {
+  const configured = Number(process.env["TESTGAP_MAX_OLD_SPACE_MB"]);
+  return Number.isInteger(configured) && configured > 0 ? configured : DEFAULT_MAX_OLD_SPACE_MB;
 }
 var DEFAULT_MAX_TOKENS = 4096;
 function maxTokens() {
@@ -1375,6 +1385,16 @@ function runGit(root, args) {
   }
   return result.stdout ?? "";
 }
+function trackedFileCount(root) {
+  const result = spawnSync("git", ["-C", root, "ls-files"], {
+    maxBuffer: 512 * 1024 * 1024
+  });
+  if (result.status !== 0) {
+    return null;
+  }
+  const listed = `${result.stdout ?? ""}`.trim();
+  return listed.length === 0 ? 0 : listed.split("\n").length;
+}
 function gitDiff(root, base, head) {
   return runGit(root, [
     "diff",
@@ -1431,6 +1451,46 @@ function estimateCost(model, usage) {
 }
 
 // src/runlog.ts
+import { closeSync, fsyncSync, openSync, writeSync } from "fs";
+var RunLogStream = class {
+  constructor(target) {
+    this.target = target;
+  }
+  target;
+  fd = null;
+  descriptor() {
+    if (this.fd === null) {
+      try {
+        this.fd = openSync(this.target, "a");
+      } catch {
+        return null;
+      }
+    }
+    return this.fd;
+  }
+  /** Appends one line for `value` and flushes it to disk. */
+  append(value) {
+    const fd = this.descriptor();
+    if (fd === null) {
+      return;
+    }
+    try {
+      writeSync(fd, `${JSON.stringify(value)}
+`);
+      fsyncSync(fd);
+    } catch {
+    }
+  }
+  close() {
+    if (this.fd !== null) {
+      try {
+        closeSync(this.fd);
+      } catch {
+      }
+      this.fd = null;
+    }
+  }
+};
 function mutationScore(verdicts) {
   if (verdicts.length === 0) {
     return null;
@@ -2210,6 +2270,12 @@ function configLoadError(output) {
   }
   return null;
 }
+var OutOfMemoryError = class extends Error {
+  constructor() {
+    super("out of memory, repo too large");
+    this.name = "OutOfMemoryError";
+  }
+};
 var DependencyInstallError = class extends Error {
   constructor() {
     super("dependencies could not be installed");
@@ -2323,7 +2389,8 @@ function runInWorkspace(workspace, files, options = {}) {
     reportFile,
     ...files
   ];
-  const invocation = sandbox === null ? { command: process.execPath, args: vitestArgs } : sandbox.build(workspace, process.execPath, vitestArgs);
+  const boundedArgs = [`--max-old-space-size=${maxOldSpaceMb()}`, ...vitestArgs];
+  const invocation = sandbox === null ? { command: process.execPath, args: boundedArgs } : sandbox.build(workspace, process.execPath, boundedArgs);
   const result = spawnSync3(invocation.command, invocation.args, {
     cwd: workspace,
     env: sandboxEnv(workspace),
@@ -2334,6 +2401,9 @@ function runInWorkspace(workspace, files, options = {}) {
   const timedOut = result.error?.code === "ETIMEDOUT";
   const reportPath = join8(workspace, reportFile);
   const output = `${result.stdout ?? ""}${result.stderr ?? ""}`.trim();
+  if (!timedOut && result.status !== 0 && (result.status === 134 || /JavaScript heap out of memory|Reached heap limit/.test(output))) {
+    throw new OutOfMemoryError();
+  }
   let results = [];
   let collectionErrors = [];
   let runnerConfigError = null;
@@ -2739,7 +2809,76 @@ async function main(argv) {
     }
   }
 }
+function emitRunFailure(input) {
+  const data = buildReportData({
+    generated: 0,
+    passOnHead: 0,
+    functionsMapped: input.functionsMapped,
+    verifiedTests: [],
+    dropped: 0,
+    failedBaseline: 0,
+    droppedTests: [],
+    mocked: input.mocked,
+    models: [],
+    providerModels: [],
+    truncated: 0,
+    usageByModel: {},
+    testRepairs: [],
+    ...input.skipped === void 0 ? {} : { skipped: input.skipped },
+    failure: input.failure,
+    usage: {
+      promptTokens: 0,
+      completionTokens: 0,
+      reasoningTokens: 0,
+      totalTokens: 0
+    },
+    durationMs: input.durationMs,
+    headResults: [],
+    mutantVerdicts: []
+  });
+  process.stderr.write(`${input.failure}
+`);
+  if (input.format === null) {
+    process.stdout.write(`${summaryLine(data.summary)}
+`);
+    process.stdout.write(`${runLogLine(data.runLog)}
+`);
+  } else {
+    const text = renderReport(data, input.format);
+    if (input.out === null) {
+      process.stdout.write(text.endsWith("\n") ? text : `${text}
+`);
+    } else {
+      writeFileSync4(resolve2(input.out), text);
+    }
+  }
+  input.runLog?.append(data.runLog);
+  input.runLog?.close();
+  return 1;
+}
 async function runCommand(command, options, root, diffText) {
+  const runLogTarget = process.env["TESTGAP_RUN_LOG"];
+  const runLog = runLogTarget !== void 0 && runLogTarget.length > 0 ? new RunLogStream(runLogTarget) : null;
+  if (command === "run") {
+    runLog?.append({
+      event: "start",
+      time: (/* @__PURE__ */ new Date()).toISOString(),
+      command: "run"
+    });
+  }
+  const trackedFiles = trackedFileCount(root);
+  const trackedLimit = maxTrackedFiles();
+  if (trackedFiles !== null && trackedFiles > trackedLimit) {
+    return emitRunFailure({
+      failure: `out of memory, repo too large: ${trackedFiles} tracked files (limit ${trackedLimit})`,
+      functionsMapped: 0,
+      mocked: options.mock !== null,
+      format: options.format,
+      out: options.out,
+      runLog,
+      durationMs: 0
+    });
+  }
   const functions = changedFunctions(root, parseUnifiedDiff(diffText));
   if (command === "functions") {
     process.stdout.write(`${JSON.stringify(functions, null, 2)}
@@ -2791,8 +2930,32 @@ async function runCommand(command, options, root, diffText) {
       return 1;
     }
   }
+  const loggedChat = chat === void 0 ? void 0 : async (chatOptions) => {
+    try {
+      const answer = await chat(chatOptions);
+      if (command === "run") {
+        runLog?.append({
+          event: "attempt",
+          time: (/* @__PURE__ */ new Date()).toISOString(),
+          model: answer.model,
+          tokens: answer.usage.totalTokens,
+          finish_reason: answer.finishReason
+        });
+      }
+      return answer;
+    } catch (error) {
+      if (command === "run") {
+        runLog?.append({
+          event: "attempt",
+          time: (/* @__PURE__ */ new Date()).toISOString(),
+          error: error.message.slice(0, 200)
+        });
+      }
+      throw error;
+    }
+  };
   const generateOptions = {
-    ...chat === void 0 ? {} : { chat },
+    ...loggedChat === void 0 ? {} : { chat: loggedChat },
     ...explicit === null ? {} : { model: explicit },
     ...options.maxTokens === null ? {} : { maxTokens: options.maxTokens }
   };
@@ -2836,6 +2999,14 @@ async function runCommand(command, options, root, diffText) {
     if (targets.length === 0 && options.format === null) {
       process.stdout.write("nothing to add\n");
     }
+    runLog?.append({
+      event: "start",
+      time: (/* @__PURE__ */ new Date()).toISOString(),
+      command: "run",
+      phase: "workspace",
+      functionsMapped: functions.length,
+      targets: targets.length
+    });
     const runOptions = { sandbox, allowUnsandboxed };
     let workspace;
     try {
@@ -2844,54 +3015,16 @@ async function runCommand(command, options, root, diffText) {
       if (!(error instanceof DependencyInstallError)) {
         throw error;
       }
-      const data = buildReportData({
-        generated: 0,
-        passOnHead: 0,
-        functionsMapped: functions.length,
-        verifiedTests: [],
-        dropped: 0,
-        failedBaseline: 0,
-        droppedTests: [],
-        mocked,
-        models: [],
-        providerModels: [],
-        truncated: 0,
-        usageByModel: {},
-        testRepairs: [],
-        skipped,
+      return emitRunFailure({
         failure: error.message,
-        usage: {
-          promptTokens: 0,
-          completionTokens: 0,
-          reasoningTokens: 0,
-          totalTokens: 0
-        },
+        functionsMapped: functions.length,
+        mocked,
+        format: options.format,
+        out: options.out,
+        runLog,
         durationMs: Date.now() - runStarted,
-        headResults: [],
-        mutantVerdicts: []
+        skipped
       });
-      process.stderr.write(`${error.message}
-`);
-      if (options.format === null) {
-        process.stdout.write(`${summaryLine(data.summary)}
-`);
-        process.stdout.write(`${runLogLine(data.runLog)}
-`);
-      } else {
-        const text = renderReport(data, options.format);
-        if (options.out === null) {
-          process.stdout.write(text.endsWith("\n") ? text : `${text}
-`);
-        } else {
-          writeFileSync4(resolve2(options.out), text);
-        }
-      }
-      const failureRunLog = process.env["TESTGAP_RUN_LOG"];
-      if (failureRunLog !== void 0 && failureRunLog.length > 0) {
-        appendFileSync(failureRunLog, `${runLogLine(data.runLog)}
-`);
-      }
-      return 1;
     }
     try {
       const human = options.format === null;
@@ -2905,6 +3038,13 @@ async function runCommand(command, options, root, diffText) {
         }
       }
       for (const failure of report.failures) {
+        runLog?.append({
+          event: "result",
+          time: (/* @__PURE__ */ new Date()).toISOString(),
+          function: failure.func.id,
+          outcome: "generation failed",
+          reason: failure.reason
+        });
         process.stderr.write(
           `failed ${failure.func.id} [${failure.reason}]: ${failure.error}
 `
@@ -2924,6 +3064,13 @@ async function runCommand(command, options, root, diffText) {
         runnerConfigError: null
       };
       for (const test of runReport.results) {
+        runLog?.append({
+          event: "result",
+          time: (/* @__PURE__ */ new Date()).toISOString(),
+          file: test.file,
+          name: test.name,
+          status: test.status
+        });
         if (human) {
           process.stdout.write(
             `${test.status.toUpperCase()} ${test.file} > ${test.name} (${Math.round(test.durationMs)}ms)
@@ -2972,6 +3119,13 @@ async function runCommand(command, options, root, diffText) {
         );
         const outcomes = verifyInWorkspace(workspace, entries, runOptions);
         for (const outcome of outcomes) {
+          runLog?.append({
+            event: "result",
+            time: (/* @__PURE__ */ new Date()).toISOString(),
+            function: outcome.functionId,
+            file: outcome.testFile,
+            outcome: outcome.runnerConfigError !== null ? "runner config error" : !outcome.baselinePassed ? "failed baseline" : outcome.verified ? "verified" : outcome.mutants.length === 0 ? "dropped: no mutants" : "dropped: survived mutants"
+          });
           for (const mutant of outcome.mutants) {
             mutantVerdicts.push({
               mutantId: mutant.id,
@@ -3122,11 +3276,8 @@ async function runCommand(command, options, root, diffText) {
           writeFileSync4(resolve2(options.out), text);
         }
       }
-      const runLogTarget = process.env["TESTGAP_RUN_LOG"];
-      if (runLogTarget !== void 0 && runLogTarget.length > 0) {
-        appendFileSync(runLogTarget, `${runLogLine(data.runLog)}
-`);
-      }
+      runLog?.append(data.runLog);
+      runLog?.close();
       const liveFailure = live && targets.length > 0 && report.generated.length === 0;
       if (liveFailure) {
         process.stderr.write(
@@ -3134,10 +3285,25 @@ async function runCommand(command, options, root, diffText) {
         );
       }
       return runReport.ok && report.failures.length === 0 && failedBaseline === 0 && !liveFailure ? 0 : 1;
+    } catch (error) {
+      if (error instanceof OutOfMemoryError) {
+        return emitRunFailure({
+          failure: error.message,
+          functionsMapped: functions.length,
+          mocked,
+          format: options.format,
+          out: options.out,
+          runLog,
+          durationMs: Date.now() - runStarted,
+          skipped
+        });
+      }
+      throw error;
     } finally {
       removeWorkspace(workspace);
     }
   }
+  runLog?.close();
   const untested = usage.filter((entry2) => !entry2.tested).map((entry2) => entry2.function.name).sort();
   const names = untested.length > 0 ? untested.join(", ") : "none";
   process.stdout.write(

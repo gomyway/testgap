@@ -27,6 +27,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, sep } from "node:path";
+import { maxOldSpaceMb } from "./config.js";
 import { modulesDirectory, vitestBin } from "./deps.js";
 import type { ChangedFunction } from "./functions.js";
 import { mutateFunction, type Mutant } from "./mutate.js";
@@ -315,6 +316,14 @@ function configLoadError(output: string): string | null {
   return null;
 }
 
+/** Raised when a bounded, memory-heavy child step runs out of heap. */
+export class OutOfMemoryError extends Error {
+  constructor() {
+    super("out of memory, repo too large");
+    this.name = "OutOfMemoryError";
+  }
+}
+
 /** Raised when the analysed project's dependencies cannot be installed. */
 export class DependencyInstallError extends Error {
   constructor() {
@@ -506,10 +515,14 @@ export function runInWorkspace(
     reportFile,
     ...files,
   ];
+  // The test run is the memory-heavy step, so it runs with a bounded heap:
+  // exhaustion exits the child instead of crashing the tool, and that exit is
+  // caught below and turned into the same clear out-of-memory result.
+  const boundedArgs = [`--max-old-space-size=${maxOldSpaceMb()}`, ...vitestArgs];
   const invocation =
     sandbox === null
-      ? { command: process.execPath, args: vitestArgs }
-      : sandbox.build(workspace, process.execPath, vitestArgs);
+      ? { command: process.execPath, args: boundedArgs }
+      : sandbox.build(workspace, process.execPath, boundedArgs);
 
   const result = spawnSync(invocation.command, invocation.args, {
     cwd: workspace,
@@ -523,6 +536,14 @@ export function runInWorkspace(
     (result.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT";
   const reportPath = join(workspace, reportFile);
   const output = `${result.stdout ?? ""}${result.stderr ?? ""}`.trim();
+  if (
+    !timedOut &&
+    result.status !== 0 &&
+    (result.status === 134 ||
+      /JavaScript heap out of memory|Reached heap limit/.test(output))
+  ) {
+    throw new OutOfMemoryError();
+  }
 
   let results: TestResult[] = [];
   let collectionErrors: SuiteFailure[] = [];

@@ -1,8 +1,13 @@
 import { describe, expect, it } from "vitest";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   buildRunLogEntry,
   mutationScore,
   runLogLine,
+  RunLogStream,
   type RunLogSource,
 } from "../src/runlog.js";
 
@@ -19,6 +24,47 @@ const BASE: RunLogSource = {
   truncated: 0,
   testRepairs: [],
 };
+
+describe("RunLogStream", () => {
+  it("appends and flushes one line per event without being closed", () => {
+    const directory = mkdtempSync(join(tmpdir(), "testgap-runlog-"));
+    const target = join(directory, "run-log.jsonl");
+    try {
+      writeFileSync(target, "");
+      const stream = new RunLogStream(target);
+
+      // Written as it happens, never closed: a crash must still leave every
+      // line written so far on disk.
+      stream.append({
+        event: "start",
+        time: "2026-12-17T00:00:00.000Z",
+        command: "run",
+      });
+      stream.append({
+        event: "attempt",
+        time: "2026-12-17T00:00:01.000Z",
+        model: "mock-model",
+        tokens: 2,
+      });
+
+      const lines = readFileSync(target, "utf8")
+        .split("\n")
+        .filter((line) => line.length > 0);
+      expect(lines).toHaveLength(2);
+      expect(JSON.parse(lines[0] ?? "")).toMatchObject({
+        event: "start",
+        command: "run",
+      });
+      expect(JSON.parse(lines[1] ?? "")).toMatchObject({
+        event: "attempt",
+        model: "mock-model",
+        tokens: 2,
+      });
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+});
 
 describe("mutationScore", () => {
   it("is killed over evaluated mutants", () => {

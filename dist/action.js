@@ -52,6 +52,7 @@ import { join as join2 } from "path";
 import { fileURLToPath } from "url";
 
 // src/runlog.ts
+import { closeSync, fsyncSync, openSync, writeSync } from "fs";
 function runLogLine(entry2) {
   return JSON.stringify(entry2);
 }

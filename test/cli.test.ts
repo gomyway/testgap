@@ -156,6 +156,151 @@ describe("cli entry", () => {
   );
 });
 
+describe("cli run resilience", () => {
+  it(
+    "keeps the run-log lines written before a crash",
+    async () => {
+      delete process.env["FIREWORKS_API_KEY"];
+      const savedRunLog = process.env["TESTGAP_RUN_LOG"];
+      const logTarget = join(tmpdir(), "testgap-crash-runlog.jsonl");
+      writeFileSync(logTarget, "");
+      process.env["TESTGAP_RUN_LOG"] = logTarget;
+      const passing = [
+        'import { expect, it } from "vitest";',
+        'import { add } from "../src/math.js";',
+        "",
+        'it("adds", () => {',
+        "  expect(add(1, 2)).toBe(3);",
+        "});",
+        "",
+      ].join("\n");
+      const { diffPath, mockPath } = makeProject(passing);
+      // A root that does not exist makes the workspace copy crash mid-run,
+      // after the start line has been written.
+      const missingRoot = join(tmpdir(), "testgap-missing-root");
+
+      try {
+        await expect(
+          main([
+            "run",
+            "--diff",
+            diffPath,
+            "--root",
+            missingRoot,
+            "--mock",
+            mockPath,
+          ]),
+        ).rejects.toThrow();
+
+        const lines = readFileSync(logTarget, "utf8")
+          .split("\n")
+          .filter((line) => line.length > 0);
+        expect(lines.length).toBeGreaterThan(0);
+        expect(JSON.parse(lines[0] ?? "")).toMatchObject({
+          event: "start",
+          command: "run",
+        });
+      } finally {
+        if (savedRunLog === undefined) {
+          delete process.env["TESTGAP_RUN_LOG"];
+        } else {
+          process.env["TESTGAP_RUN_LOG"] = savedRunLog;
+        }
+        rmSync(logTarget, { force: true });
+      }
+    },
+    120_000,
+  );
+
+  it(
+    "stops with the out of memory, repo too large result on an oversized repo",
+    async () => {
+      delete process.env["FIREWORKS_API_KEY"];
+      const savedRunLog = process.env["TESTGAP_RUN_LOG"];
+      const savedLimit = process.env["TESTGAP_MAX_TRACKED_FILES"];
+      const logTarget = join(tmpdir(), "testgap-oversize-runlog.jsonl");
+      writeFileSync(logTarget, "");
+      process.env["TESTGAP_RUN_LOG"] = logTarget;
+      process.env["TESTGAP_MAX_TRACKED_FILES"] = "3";
+      // A real git repository with more tracked files than the limit.
+      const repo = mkdtempSync(join(tmpdir(), "testgap-oversize-"));
+      temporaryRoots.push(repo);
+      try {
+        const { execFileSync } = await import("node:child_process");
+        mkdirSync(join(repo, "src"), { recursive: true });
+        for (let i = 0; i < 4; i += 1) {
+          writeFileSync(
+            join(repo, "src", `file${i}.ts`),
+            "export const marker" + i + " = " + i + ";\n",
+          );
+        }
+        execFileSync("git", ["init", "--quiet"], { cwd: repo });
+        execFileSync("git", ["add", "-A"], { cwd: repo });
+        execFileSync(
+          "git",
+          ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "-m", "x"],
+          { cwd: repo },
+        );
+
+        const passing = [
+          'import { expect, it } from "vitest";',
+          "",
+          'it("passes", () => {',
+          "  expect(1).toBe(1);",
+          "});",
+          "",
+        ].join("\n");
+        const { diffPath, mockPath } = makeProject(passing);
+
+        const code = await main([
+          "run",
+          "--diff",
+          diffPath,
+          "--root",
+          repo,
+          "--mock",
+          mockPath,
+        ]);
+
+        expect(code).toBe(1);
+        expect(stderr()).toContain("out of memory, repo too large");
+        expect(stdout()).not.toContain("wrote ");
+        const logLine = stdout()
+          .split("\n")
+          .find((line) => line.startsWith("{"));
+        expect(JSON.parse(logLine ?? "{}")).toMatchObject({
+          failure: "out of memory, repo too large: 4 tracked files (limit 3)",
+          testsGenerated: 0,
+        });
+        const fileLines = readFileSync(logTarget, "utf8")
+          .split("\n")
+          .filter((line) => line.length > 0);
+        expect(fileLines).toHaveLength(2);
+        expect(JSON.parse(fileLines[0] ?? "")).toMatchObject({
+          event: "start",
+          command: "run",
+        });
+        expect(JSON.parse(fileLines[1] ?? "")).toMatchObject({
+          failure: "out of memory, repo too large: 4 tracked files (limit 3)",
+        });
+      } finally {
+        if (savedRunLog === undefined) {
+          delete process.env["TESTGAP_RUN_LOG"];
+        } else {
+          process.env["TESTGAP_RUN_LOG"] = savedRunLog;
+        }
+        if (savedLimit === undefined) {
+          delete process.env["TESTGAP_MAX_TRACKED_FILES"];
+        } else {
+          process.env["TESTGAP_MAX_TRACKED_FILES"] = savedLimit;
+        }
+        rmSync(logTarget, { force: true });
+      }
+    },
+    120_000,
+  );
+});
+
 describe("cli run dependency install", () => {
   const PASSING_ADD = [
     'import { expect, it } from "vitest";',

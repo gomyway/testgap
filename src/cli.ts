@@ -14,7 +14,7 @@
  * labels the output as mocked.
  */
 
-import { appendFileSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseUnifiedDiff } from "./diff.js";
@@ -24,10 +24,11 @@ import {
   gitDiff,
   materializeRef,
   removeMaterialized,
+  trackedFileCount,
 } from "./git.js";
 import { chatComplete, hasApiKey, LlmError, probeModel } from "./llm.js";
 import type { ChatOptions } from "./llm.js";
-import { explicitModel } from "./config.js";
+import { explicitModel, maxTrackedFiles } from "./config.js";
 import {
   buildReportData,
   renderReport,
@@ -42,13 +43,18 @@ import { modulesDirectory } from "./deps.js";
 import {
   createWorkspace,
   DependencyInstallError,
+  OutOfMemoryError,
   removeWorkspace,
   runInWorkspace,
   verifyInWorkspace,
   type RunOptions,
   type RunReport,
 } from "./runner.js";
-import { runLogLine } from "./runlog.js";
+import {
+  runLogLine,
+  RunLogStream,
+  type RunLogSkip,
+} from "./runlog.js";
 import { detectSandbox } from "./sandbox.js";
 import { analyzeUsage } from "./untested.js";
 
@@ -393,12 +399,94 @@ export async function main(argv: readonly string[]): Promise<number> {
   }
 }
 
+/** Emits a run-level failure result with its run-log line and exits non-zero. */
+function emitRunFailure(input: {
+  readonly failure: string;
+  readonly functionsMapped: number;
+  readonly mocked: boolean;
+  readonly format: ReportFormat | null;
+  readonly out: string | null;
+  readonly runLog: RunLogStream | null;
+  readonly durationMs: number;
+  readonly skipped?: readonly RunLogSkip[];
+}): number {
+  const data = buildReportData({
+    generated: 0,
+    passOnHead: 0,
+    functionsMapped: input.functionsMapped,
+    verifiedTests: [],
+    dropped: 0,
+    failedBaseline: 0,
+    droppedTests: [],
+    mocked: input.mocked,
+    models: [],
+    providerModels: [],
+    truncated: 0,
+    usageByModel: {},
+    testRepairs: [],
+    ...(input.skipped === undefined ? {} : { skipped: input.skipped }),
+    failure: input.failure,
+    usage: {
+      promptTokens: 0,
+      completionTokens: 0,
+      reasoningTokens: 0,
+      totalTokens: 0,
+    },
+    durationMs: input.durationMs,
+    headResults: [],
+    mutantVerdicts: [],
+  });
+  process.stderr.write(`${input.failure}\n`);
+  if (input.format === null) {
+    process.stdout.write(`${summaryLine(data.summary)}\n`);
+    process.stdout.write(`${runLogLine(data.runLog)}\n`);
+  } else {
+    const text = renderReport(data, input.format);
+    if (input.out === null) {
+      process.stdout.write(text.endsWith("\n") ? text : `${text}\n`);
+    } else {
+      writeFileSync(resolve(input.out), text);
+    }
+  }
+  input.runLog?.append(data.runLog);
+  input.runLog?.close();
+  return 1;
+}
+
 async function runCommand(
   command: string,
   options: Options,
   root: string,
   diffText: string,
 ): Promise<number> {
+  // Incremental run log: one appended, flushed line per event, so a crash
+  // still leaves every line written so far.
+  const runLogTarget = process.env["TESTGAP_RUN_LOG"];
+  const runLog =
+    runLogTarget !== undefined && runLogTarget.length > 0
+      ? new RunLogStream(runLogTarget)
+      : null;
+  if (command === "run") {
+    runLog?.append({
+      event: "start",
+      time: new Date().toISOString(),
+      command: "run",
+    });
+  }
+  // Guard for repos too large to handle, before mapping.
+  const trackedFiles = trackedFileCount(root);
+  const trackedLimit = maxTrackedFiles();
+  if (trackedFiles !== null && trackedFiles > trackedLimit) {
+    return emitRunFailure({
+      failure: `out of memory, repo too large: ${trackedFiles} tracked files (limit ${trackedLimit})`,
+      functionsMapped: 0,
+      mocked: options.mock !== null,
+      format: options.format,
+      out: options.out,
+      runLog,
+      durationMs: 0,
+    });
+  }
   const functions = changedFunctions(root, parseUnifiedDiff(diffText));
 
   if (command === "functions") {
@@ -463,8 +551,35 @@ async function runCommand(
       return 1;
     }
   }
+  const loggedChat: GenerateChat | undefined =
+    chat === undefined
+      ? undefined
+      : async (chatOptions: ChatOptions) => {
+          try {
+            const answer = await chat(chatOptions);
+            if (command === "run") {
+              runLog?.append({
+                event: "attempt",
+                time: new Date().toISOString(),
+                model: answer.model,
+                tokens: answer.usage.totalTokens,
+                finish_reason: answer.finishReason,
+              });
+            }
+            return answer;
+          } catch (error) {
+            if (command === "run") {
+              runLog?.append({
+                event: "attempt",
+                time: new Date().toISOString(),
+                error: (error as Error).message.slice(0, 200),
+              });
+            }
+            throw error;
+          }
+        };
   const generateOptions = {
-    ...(chat === undefined ? {} : { chat }),
+    ...(loggedChat === undefined ? {} : { chat: loggedChat }),
     ...(explicit === null ? {} : { model: explicit }),
     ...(options.maxTokens === null ? {} : { maxTokens: options.maxTokens }),
   };
@@ -511,6 +626,14 @@ async function runCommand(
     if (targets.length === 0 && options.format === null) {
       process.stdout.write("nothing to add\n");
     }
+    runLog?.append({
+      event: "start",
+      time: new Date().toISOString(),
+      command: "run",
+      phase: "workspace",
+      functionsMapped: functions.length,
+      targets: targets.length,
+    });
     const runOptions: RunOptions = { sandbox, allowUnsandboxed };
     let workspace: string;
     try {
@@ -521,49 +644,16 @@ async function runCommand(
       }
       // Stop before any model call: never generate tests into a workspace
       // whose dependencies could not be installed.
-      const data = buildReportData({
-        generated: 0,
-        passOnHead: 0,
-        functionsMapped: functions.length,
-        verifiedTests: [],
-        dropped: 0,
-        failedBaseline: 0,
-        droppedTests: [],
-        mocked,
-        models: [],
-        providerModels: [],
-        truncated: 0,
-        usageByModel: {},
-        testRepairs: [],
-        skipped,
+      return emitRunFailure({
         failure: error.message,
-        usage: {
-          promptTokens: 0,
-          completionTokens: 0,
-          reasoningTokens: 0,
-          totalTokens: 0,
-        },
+        functionsMapped: functions.length,
+        mocked,
+        format: options.format,
+        out: options.out,
+        runLog,
         durationMs: Date.now() - runStarted,
-        headResults: [],
-        mutantVerdicts: [],
+        skipped,
       });
-      process.stderr.write(`${error.message}\n`);
-      if (options.format === null) {
-        process.stdout.write(`${summaryLine(data.summary)}\n`);
-        process.stdout.write(`${runLogLine(data.runLog)}\n`);
-      } else {
-        const text = renderReport(data, options.format);
-        if (options.out === null) {
-          process.stdout.write(text.endsWith("\n") ? text : `${text}\n`);
-        } else {
-          writeFileSync(resolve(options.out), text);
-        }
-      }
-      const failureRunLog = process.env["TESTGAP_RUN_LOG"];
-      if (failureRunLog !== undefined && failureRunLog.length > 0) {
-        appendFileSync(failureRunLog, `${runLogLine(data.runLog)}\n`);
-      }
-      return 1;
     }
     try {
       const human = options.format === null;
@@ -576,6 +666,13 @@ async function runCommand(
         }
       }
       for (const failure of report.failures) {
+        runLog?.append({
+          event: "result",
+          time: new Date().toISOString(),
+          function: failure.func.id,
+          outcome: "generation failed",
+          reason: failure.reason,
+        });
         process.stderr.write(
           `failed ${failure.func.id} [${failure.reason}]: ${failure.error}\n`,
         );
@@ -598,6 +695,13 @@ async function runCommand(
               runnerConfigError: null,
             };
       for (const test of runReport.results) {
+        runLog?.append({
+          event: "result",
+          time: new Date().toISOString(),
+          file: test.file,
+          name: test.name,
+          status: test.status,
+        });
         if (human) {
           process.stdout.write(
             `${test.status.toUpperCase()} ${test.file} > ${test.name} (${Math.round(test.durationMs)}ms)\n`,
@@ -647,6 +751,21 @@ async function runCommand(
         );
         const outcomes = verifyInWorkspace(workspace, entries, runOptions);
         for (const outcome of outcomes) {
+          runLog?.append({
+            event: "result",
+            time: new Date().toISOString(),
+            function: outcome.functionId,
+            file: outcome.testFile,
+            outcome: outcome.runnerConfigError !== null
+              ? "runner config error"
+              : !outcome.baselinePassed
+                ? "failed baseline"
+                : outcome.verified
+                  ? "verified"
+                  : outcome.mutants.length === 0
+                    ? "dropped: no mutants"
+                    : "dropped: survived mutants",
+          });
           for (const mutant of outcome.mutants) {
             mutantVerdicts.push({
               mutantId: mutant.id,
@@ -806,10 +925,8 @@ async function runCommand(
           writeFileSync(resolve(options.out), text);
         }
       }
-      const runLogTarget = process.env["TESTGAP_RUN_LOG"];
-      if (runLogTarget !== undefined && runLogTarget.length > 0) {
-        appendFileSync(runLogTarget, `${runLogLine(data.runLog)}\n`);
-      }
+      runLog?.append(data.runLog);
+      runLog?.close();
       const liveFailure =
         live && targets.length > 0 && report.generated.length === 0;
       if (liveFailure) {
@@ -823,10 +940,27 @@ async function runCommand(
         !liveFailure
         ? 0
         : 1;
-  } finally {
-    removeWorkspace(workspace);
+    } catch (error) {
+      if (error instanceof OutOfMemoryError) {
+        // The bounded child step ran out of heap; report it as the same
+        // clear result instead of crashing.
+        return emitRunFailure({
+          failure: error.message,
+          functionsMapped: functions.length,
+          mocked,
+          format: options.format,
+          out: options.out,
+          runLog,
+          durationMs: Date.now() - runStarted,
+          skipped,
+        });
+      }
+      throw error;
+    } finally {
+      removeWorkspace(workspace);
+    }
   }
-}
+  runLog?.close();
 
   const untested = usage
     .filter((entry) => !entry.tested)
