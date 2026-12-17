@@ -279,6 +279,8 @@ when a model call errors or no tests are generated.
 
 ## How it was built
 
+Builder and track: solo builder, Startup track; built with Claude Code through Fireworks Nexus (`nexus claude`), Nexus Auto, open-weight models only.
+
 Written by Claude Code through Fireworks Nexus, using `nexus claude` on the
 Nexus Auto route with open-weight models. Every commit in this repository
 carries its `Nexus-Session` trailer.
