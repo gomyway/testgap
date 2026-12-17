@@ -14,6 +14,15 @@ interface VerdictLike {
   readonly state: string;
 }
 
+/** One provider attempt inside a generation call, as recorded in the run log. */
+export interface RunLogAttempt {
+  /** Model the provider reported for this attempt. */
+  readonly model: string;
+  readonly finish_reason: string | null;
+  /** Total tokens the provider reported for this attempt. */
+  readonly tokens: number;
+}
+
 /** One per-test repair outcome, as recorded in the run log. */
 export interface RunLogTest {
   /** Function id of the generated test. */
@@ -45,6 +54,10 @@ export interface RunLogSource {
   readonly truncated: number;
   /** Per-test repair outcomes, one entry per generated-test attempt. */
   readonly testRepairs: readonly RunLogTest[];
+  /** Every provider attempt made by generation calls, in order. */
+  readonly attempts?: readonly RunLogAttempt[];
+  /** Retries inside generation calls (attempts beyond the first per call). */
+  readonly retryCount?: number;
 }
 
 /** The per-run record. */
@@ -77,6 +90,10 @@ export interface RunLogEntry {
   readonly repairAttempts: number;
   /** Tests whose repaired version passed the TypeScript check. */
   readonly repaired: number;
+  /** Retries inside generation calls; all attempts count as one generation. */
+  readonly retry_count: number;
+  /** Every provider attempt made by generation calls, in order. */
+  readonly attempts: readonly RunLogAttempt[];
 }
 
 /** Killed mutants over all evaluated mutants, or null when none ran. */
@@ -120,6 +137,12 @@ export function buildRunLogEntry(
     tests,
     repairAttempts: tests.reduce((sum, test) => sum + test.repair_attempts, 0),
     repaired: tests.filter((test) => test.repaired).length,
+    retry_count: source.retryCount ?? 0,
+    attempts: (source.attempts ?? []).map((attempt) => ({
+      model: attempt.model,
+      finish_reason: attempt.finish_reason,
+      tokens: attempt.tokens,
+    })),
   };
 }
 

@@ -28,6 +28,14 @@ export interface LlmUsage {
   readonly totalTokens: number;
 }
 
+/** One provider attempt inside a single generation call. */
+export interface LlmAttempt {
+  /** Model the provider reported for this attempt. */
+  readonly model: string;
+  readonly finishReason: string | null;
+  readonly usage: LlmUsage;
+}
+
 /** Result of a successful completion. */
 export interface LlmResult {
   readonly text: string;
@@ -41,6 +49,10 @@ export interface LlmResult {
    * raised to the cap and low reasoning effort).
    */
   readonly finishReason: string | null;
+  /** Number of retries inside this single generation call. */
+  readonly retryCount: number;
+  /** Every provider attempt made for this generation call, in order. */
+  readonly attempts: readonly LlmAttempt[];
 }
 
 /** Options for one completion request. */
@@ -79,6 +91,8 @@ export interface ChatOptions {
 export interface LlmErrorDetails {
   readonly usage?: LlmUsage;
   readonly model?: string;
+  readonly attempts?: readonly LlmAttempt[];
+  readonly retryCount?: number;
 }
 
 /** A failed completion request. */
@@ -88,6 +102,10 @@ export class LlmError extends Error {
   readonly usage?: LlmUsage | undefined;
   /** Model the provider reported for the failed attempt, when it did. */
   readonly model?: string | undefined;
+  /** Every provider attempt made for this generation call, when known. */
+  readonly attempts?: readonly LlmAttempt[] | undefined;
+  /** Retries made inside this generation call, when known. */
+  readonly retryCount?: number | undefined;
 
   constructor(
     message: string,
@@ -99,6 +117,8 @@ export class LlmError extends Error {
     this.status = status;
     this.usage = details?.usage;
     this.model = details?.model;
+    this.attempts = details?.attempts;
+    this.retryCount = details?.retryCount;
   }
 }
 
@@ -176,13 +196,26 @@ export async function chatComplete(options: ChatOptions): Promise<LlmResult> {
   const log = options.log ?? ((line: string) => process.stderr.write(`${line}\n`));
 
   let currentMaxTokens = options.maxTokens ?? 256;
+  let currentModel = model;
   let lengthRetried = false;
+  let autoRetried = false;
   let fetchRetried = false;
+  const attempts: LlmAttempt[] = [];
+  const totalUsage = (): LlmUsage =>
+    attempts.reduce<LlmUsage>(
+      (sum, entry) => ({
+        promptTokens: sum.promptTokens + entry.usage.promptTokens,
+        completionTokens: sum.completionTokens + entry.usage.completionTokens,
+        reasoningTokens: sum.reasoningTokens + entry.usage.reasoningTokens,
+        totalTokens: sum.totalTokens + entry.usage.totalTokens,
+      }),
+      { promptTokens: 0, completionTokens: 0, reasoningTokens: 0, totalTokens: 0 },
+    );
 
   const started = Date.now();
   for (let attempt = 0; ; attempt += 1) {
     const body = JSON.stringify({
-      model,
+      model: currentModel,
       messages: options.messages,
       max_tokens: currentMaxTokens,
       temperature: options.temperature ?? 0,
@@ -241,6 +274,12 @@ export async function chatComplete(options: ChatOptions): Promise<LlmResult> {
       }
       const text = data.choices?.[0]?.message?.content ?? "";
       const finishReason = data.choices?.[0]?.finish_reason ?? null;
+      const reportedModel = data.model ?? currentModel;
+      attempts.push({
+        model: reportedModel,
+        finishReason,
+        usage: readUsage(data),
+      });
       if (
         finishReason === "length" &&
         !lengthRetried &&
@@ -266,20 +305,39 @@ export async function chatComplete(options: ChatOptions): Promise<LlmResult> {
         );
       }
       if (text.trim().length === 0 && options.allowEmptyText !== true) {
+        if (!autoRetried) {
+          // Still empty after the raised-budget retry: one more fresh call on
+          // model auto so the route can pick another model.
+          autoRetried = true;
+          currentModel = "auto";
+          log(
+            `model returned an empty answer (finish_reason: ${
+              finishReason ?? "none"
+            }); retrying once as a fresh call with model auto`,
+          );
+          continue;
+        }
         throw new LlmError(
           `model returned an empty answer: text was empty (HTTP ${response.status}, finish_reason: ${
             finishReason ?? "none"
           })`,
           response.status,
-          { usage: readUsage(data), model: data.model ?? model },
+          {
+            usage: totalUsage(),
+            model: reportedModel,
+            attempts,
+            retryCount: attempts.length - 1,
+          },
         );
       }
       return {
         text,
-        model: data.model ?? model,
-        usage: readUsage(data),
+        model: reportedModel,
+        usage: totalUsage(),
         ms: Date.now() - started,
         finishReason,
+        retryCount: attempts.length - 1,
+        attempts,
       };
     }
 

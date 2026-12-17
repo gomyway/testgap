@@ -345,12 +345,18 @@ var LlmError = class extends Error {
   usage;
   /** Model the provider reported for the failed attempt, when it did. */
   model;
+  /** Every provider attempt made for this generation call, when known. */
+  attempts;
+  /** Retries made inside this generation call, when known. */
+  retryCount;
   constructor(message, status, details) {
     super(message);
     this.name = "LlmError";
     this.status = status;
     this.usage = details?.usage;
     this.model = details?.model;
+    this.attempts = details?.attempts;
+    this.retryCount = details?.retryCount;
   }
 };
 var DEFAULT_BASE_URL = "https://api.fireworks.ai/inference/v1";
@@ -389,12 +395,24 @@ async function chatComplete(options) {
   const log = options.log ?? ((line) => process.stderr.write(`${line}
 `));
   let currentMaxTokens = options.maxTokens ?? 256;
+  let currentModel = model;
   let lengthRetried = false;
+  let autoRetried = false;
   let fetchRetried = false;
+  const attempts = [];
+  const totalUsage = () => attempts.reduce(
+    (sum, entry2) => ({
+      promptTokens: sum.promptTokens + entry2.usage.promptTokens,
+      completionTokens: sum.completionTokens + entry2.usage.completionTokens,
+      reasoningTokens: sum.reasoningTokens + entry2.usage.reasoningTokens,
+      totalTokens: sum.totalTokens + entry2.usage.totalTokens
+    }),
+    { promptTokens: 0, completionTokens: 0, reasoningTokens: 0, totalTokens: 0 }
+  );
   const started = Date.now();
   for (let attempt = 0; ; attempt += 1) {
     const body = JSON.stringify({
-      model,
+      model: currentModel,
       messages: options.messages,
       max_tokens: currentMaxTokens,
       temperature: options.temperature ?? 0,
@@ -447,6 +465,12 @@ async function chatComplete(options) {
       }
       const text = data.choices?.[0]?.message?.content ?? "";
       const finishReason = data.choices?.[0]?.finish_reason ?? null;
+      const reportedModel = data.model ?? currentModel;
+      attempts.push({
+        model: reportedModel,
+        finishReason,
+        usage: readUsage(data)
+      });
       if (finishReason === "length" && !lengthRetried && options.allowEmptyText !== true) {
         const raised = currentMaxTokens >= MAX_TOKENS_CAP ? currentMaxTokens : MAX_TOKENS_CAP;
         if (raised > currentMaxTokens) {
@@ -462,18 +486,33 @@ async function chatComplete(options) {
         );
       }
       if (text.trim().length === 0 && options.allowEmptyText !== true) {
+        if (!autoRetried) {
+          autoRetried = true;
+          currentModel = "auto";
+          log(
+            `model returned an empty answer (finish_reason: ${finishReason ?? "none"}); retrying once as a fresh call with model auto`
+          );
+          continue;
+        }
         throw new LlmError(
           `model returned an empty answer: text was empty (HTTP ${response.status}, finish_reason: ${finishReason ?? "none"})`,
           response.status,
-          { usage: readUsage(data), model: data.model ?? model }
+          {
+            usage: totalUsage(),
+            model: reportedModel,
+            attempts,
+            retryCount: attempts.length - 1
+          }
         );
       }
       return {
         text,
-        model: data.model ?? model,
-        usage: readUsage(data),
+        model: reportedModel,
+        usage: totalUsage(),
         ms: Date.now() - started,
-        finishReason
+        finishReason,
+        retryCount: attempts.length - 1,
+        attempts
       };
     }
     const status = response.status;
@@ -1102,6 +1141,8 @@ async function generateTests(root, functions, options = {}) {
   const testPaths = resolveTestPaths(functions);
   const runStarted = Date.now();
   const models = [];
+  const generationAttempts = [];
+  let retryCount = 0;
   const usageByModel = {};
   let usage = { ...EMPTY_USAGE };
   for (const func of functions) {
@@ -1130,6 +1171,7 @@ async function generateTests(root, functions, options = {}) {
     let lastErrors = [];
     let done = false;
     let truncated = false;
+    let modelFailed = false;
     let repairAttempted = false;
     let repaired = false;
     for (let attempt = 1; attempt <= MAX_ATTEMPTS && !done; attempt += 1) {
@@ -1161,13 +1203,32 @@ async function generateTests(root, functions, options = {}) {
           } else if (error.model !== void 0 && !models.includes(error.model)) {
             models.push(error.model);
           }
+          if (error.attempts !== void 0) {
+            retryCount += error.retryCount ?? 0;
+            for (const attempt2 of error.attempts) {
+              generationAttempts.push({
+                model: attempt2.model,
+                finish_reason: attempt2.finishReason,
+                tokens: attempt2.usage.totalTokens
+              });
+            }
+          }
         }
+        modelFailed = true;
         failures.push({
           func,
           reason: "model",
           error: error.message
         });
         break;
+      }
+      retryCount += answer.retryCount ?? 0;
+      for (const attempt2 of answer.attempts ?? []) {
+        generationAttempts.push({
+          model: attempt2.model,
+          finish_reason: attempt2.finishReason,
+          tokens: attempt2.usage.totalTokens
+        });
       }
       usage = addUsage(usage, answer.usage);
       if (!models.includes(answer.model)) {
@@ -1219,7 +1280,8 @@ async function generateTests(root, functions, options = {}) {
     });
     if (!done) {
       rmSync(join3(root, testPath), { force: true });
-      if (truncated) {
+      if (modelFailed) {
+      } else if (truncated) {
         failures.push({
           func,
           reason: "truncated",
@@ -1241,6 +1303,8 @@ async function generateTests(root, functions, options = {}) {
     usage,
     usageByModel,
     testRepairs,
+    generationAttempts,
+    retryCount,
     durationMs: Date.now() - runStarted
   };
 }
@@ -1354,7 +1418,13 @@ function buildRunLogEntry(source, functionsMapped) {
     truncated: source.truncated,
     tests,
     repairAttempts: tests.reduce((sum, test) => sum + test.repair_attempts, 0),
-    repaired: tests.filter((test) => test.repaired).length
+    repaired: tests.filter((test) => test.repaired).length,
+    retry_count: source.retryCount ?? 0,
+    attempts: (source.attempts ?? []).map((attempt) => ({
+      model: attempt.model,
+      finish_reason: attempt.finish_reason,
+      tokens: attempt.tokens
+    }))
   };
 }
 function runLogLine(entry2) {
@@ -1428,7 +1498,9 @@ function buildReportData(facts) {
         },
         mutantVerdicts: facts.mutantVerdicts,
         truncated: facts.truncated,
-        testRepairs: facts.testRepairs
+        testRepairs: facts.testRepairs,
+        ...facts.generationAttempts === void 0 ? {} : { attempts: facts.generationAttempts },
+        ...facts.retryCount === void 0 ? {} : { retryCount: facts.retryCount }
       },
       facts.functionsMapped
     )
@@ -2320,7 +2392,15 @@ async function scriptedChat(path) {
       model: "scripted-mock",
       usage: { promptTokens: 0, completionTokens: 0, reasoningTokens: 0, totalTokens: 0 },
       ms: 0,
-      finishReason: "stop"
+      finishReason: "stop",
+      retryCount: 0,
+      attempts: [
+        {
+          model: "scripted-mock",
+          finishReason: "stop",
+          usage: { promptTokens: 0, completionTokens: 0, reasoningTokens: 0, totalTokens: 0 }
+        }
+      ]
     };
   };
 }
@@ -2678,6 +2758,8 @@ async function runCommand(command, options, root, diffText) {
         truncated,
         usageByModel: report.models.length > 0 ? report.usageByModel : {},
         testRepairs: report.testRepairs,
+        generationAttempts: report.generationAttempts,
+        retryCount: report.retryCount,
         usage: report.usage,
         durationMs: Date.now() - runStarted,
         headResults: runReport.results.map((test) => ({

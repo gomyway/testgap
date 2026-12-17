@@ -554,3 +554,46 @@ describe("generateTests", () => {
     60_000,
   );
 });
+
+describe("empty-answer retries in generation", () => {
+  it("keeps no test and reports one model failure when three attempts are empty", async () => {
+    const { chatComplete } = await import("../src/llm.js");
+    const source =
+      "export function add(a: number, b: number): number {\n  return a + b;\n}\n";
+    const root = makeRoot({ "src/alpha.ts": source });
+    const [func] = extractFunctions("src/alpha.ts", source);
+    expect(func).toBeDefined();
+
+    const fetchMock = async () =>
+      new Response(
+        JSON.stringify({
+          model: "model-empty",
+          choices: [
+            { message: { role: "assistant", content: "" }, finish_reason: "length" },
+          ],
+          usage: { prompt_tokens: 5, completion_tokens: 100, total_tokens: 105 },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+
+    const report = await generateTests(root, [func as ChangedFunction], {
+      chat: (options) =>
+        chatComplete({
+          ...options,
+          apiKey: "placeholder",
+          fetchImpl: fetchMock as typeof fetch,
+          sleep: async () => {},
+          log: () => {},
+        }),
+    });
+
+    expect(report.generated).toEqual([]);
+    expect(report.failures).toHaveLength(1);
+    expect(report.failures[0]?.reason).toBe("model");
+    expect(report.failures[0]?.error).toContain("empty answer");
+    expect(report.retryCount).toBe(2);
+    expect(report.generationAttempts).toHaveLength(3);
+    expect(report.usage.totalTokens).toBe(315);
+    expect(existsSync(join(root, ".testgap/add.testgap.test.ts"))).toBe(false);
+  });
+});

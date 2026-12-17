@@ -325,13 +325,15 @@ describe("chatComplete", () => {
 
     expect(failure).toBeInstanceOf(LlmError);
     expect((failure as LlmError).usage).toEqual({
-      promptTokens: 5,
-      completionTokens: 2048,
-      reasoningTokens: 1_800,
-      totalTokens: 2053,
+      promptTokens: 15,
+      completionTokens: 6144,
+      reasoningTokens: 5_400,
+      totalTokens: 6159,
     });
     expect((failure as LlmError).model).toBe(RESPONSE_BODY.model);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect((failure as LlmError).retryCount).toBe(2);
+    expect((failure as LlmError).attempts).toHaveLength(3);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
   it("does not retry a 400", async () => {
@@ -534,5 +536,103 @@ describe("transient fetch failures", () => {
       }),
     ).rejects.toThrow(/generation request failed: fetch failed/);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("empty-answer retries", () => {
+  function emptyLength(model: string): Response {
+    return jsonResponse({
+      model,
+      choices: [
+        { message: { role: "assistant", content: "" }, finish_reason: "length" },
+      ],
+      usage: { prompt_tokens: 5, completion_tokens: 100, total_tokens: 105 },
+    });
+  }
+  function answer(model: string, text: string): Response {
+    return jsonResponse({
+      model,
+      choices: [
+        { message: { role: "assistant", content: text }, finish_reason: "stop" },
+      ],
+      usage: { prompt_tokens: 7, completion_tokens: 20, total_tokens: 27 },
+    });
+  }
+
+  it("retries an empty cut-off answer once and counts it as one generation", async () => {
+    const bodies: { model: string; max_tokens: number; reasoning_effort?: string }[] = [];
+    let call = 0;
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body ?? "{}")) as { model: string; max_tokens: number });
+      call += 1;
+      return call === 1
+        ? emptyLength("model-first")
+        : answer("model-second", "import { it } from 'vitest';");
+    });
+
+    const result = await chatComplete({
+      messages,
+      model: "auto",
+      maxTokens: 1024,
+      fetchImpl: asFetch(fetchMock),
+      sleep: async () => {},
+      log: () => {},
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(result.retryCount).toBe(1);
+    expect(result.attempts.map((a) => a.model)).toEqual(["model-first", "model-second"]);
+    expect(result.attempts.map((a) => a.finishReason)).toEqual(["length", "stop"]);
+    expect(result.usage.totalTokens).toBe(105 + 27);
+    expect(bodies[1]?.reasoning_effort).toBe("low");
+    expect(bodies[1]?.max_tokens).toBeGreaterThan(1024);
+  });
+
+  it("makes a third fresh call on model auto when the retry is also empty", async () => {
+    const bodies: { model: string }[] = [];
+    let call = 0;
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body ?? "{}")) as { model: string });
+      call += 1;
+      if (call === 1) return emptyLength("model-first");
+      if (call === 2) return emptyLength("model-second");
+      return answer("model-third", "import { it } from 'vitest';");
+    });
+
+    const result = await chatComplete({
+      messages,
+      model: "accounts/fireworks/models/pinned",
+      maxTokens: 1024,
+      fetchImpl: asFetch(fetchMock),
+      sleep: async () => {},
+      log: () => {},
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(bodies[0]?.model).toBe("accounts/fireworks/models/pinned");
+    expect(bodies[2]?.model).toBe("auto");
+    expect(result.retryCount).toBe(2);
+    expect(result.attempts.map((a) => a.model)).toEqual([
+      "model-first",
+      "model-second",
+      "model-third",
+    ]);
+    expect(result.usage.totalTokens).toBe(105 + 105 + 27);
+  });
+
+  it("fails clearly when three attempts are all empty", async () => {
+    const fetchMock = vi.fn(async () => emptyLength("model-empty"));
+
+    await expect(
+      chatComplete({
+        messages,
+        model: "auto",
+        maxTokens: 1024,
+        fetchImpl: asFetch(fetchMock),
+        sleep: async () => {},
+        log: () => {},
+      }),
+    ).rejects.toThrow(/empty answer: text was empty.*finish_reason: length/);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 });

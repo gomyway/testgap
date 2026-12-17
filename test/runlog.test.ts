@@ -124,3 +124,32 @@ describe("buildRunLogEntry", () => {
     });
   });
 });
+
+describe("generation retry fields", () => {
+  it("records retry_count and every attempt's model, finish_reason and tokens", () => {
+    const entry = buildRunLogEntry(
+      {
+        ...BASE,
+        attempts: [
+          { model: "model-first", finish_reason: "length", tokens: 105 },
+          { model: "model-second", finish_reason: "stop", tokens: 27 },
+        ],
+        retryCount: 1,
+      },
+      2,
+    );
+
+    expect(entry.retry_count).toBe(1);
+    expect(entry.attempts).toEqual([
+      { model: "model-first", finish_reason: "length", tokens: 105 },
+      { model: "model-second", finish_reason: "stop", tokens: 27 },
+    ]);
+  });
+
+  it("defaults to zero retries and no attempts when none are given", () => {
+    const entry = buildRunLogEntry(BASE, 1);
+
+    expect(entry.retry_count).toBe(0);
+    expect(entry.attempts).toEqual([]);
+  });
+});

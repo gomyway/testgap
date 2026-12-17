@@ -18,7 +18,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { LlmUsage } from "./llm.js";
 import { estimateCost, PRICE_LABEL } from "./pricing.js";
-import type { RunLogEntry, RunLogTest } from "./runlog.js";
+import type { RunLogAttempt, RunLogEntry, RunLogTest } from "./runlog.js";
 import { buildRunLogEntry } from "./runlog.js";
 
 /** Value inside the HTML comment marker on the first line. */
@@ -121,6 +121,10 @@ export interface ReportFacts {
   readonly usageByModel: Readonly<Record<string, LlmUsage>>;
   /** Per-test repair outcomes from generation, one entry per attempted test. */
   readonly testRepairs: readonly RunLogTest[];
+  /** Every provider attempt made by generation calls, in order. */
+  readonly generationAttempts?: readonly RunLogAttempt[];
+  /** Retries inside generation calls; all attempts count as one generation. */
+  readonly retryCount?: number;
   readonly usage: LlmUsage;
   readonly durationMs: number;
   readonly headResults: readonly HeadResult[];
@@ -200,6 +204,12 @@ export function buildReportData(facts: ReportFacts): ReportData {
         mutantVerdicts: facts.mutantVerdicts,
         truncated: facts.truncated,
         testRepairs: facts.testRepairs,
+        ...(facts.generationAttempts === undefined
+          ? {}
+          : { attempts: facts.generationAttempts }),
+        ...(facts.retryCount === undefined
+          ? {}
+          : { retryCount: facts.retryCount }),
       },
       facts.functionsMapped,
     ),

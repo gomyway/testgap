@@ -24,7 +24,7 @@ import * as ts from "typescript";
 import type { ChangedFunction } from "./functions.js";
 import type { ChatMessage, ChatOptions, LlmResult, LlmUsage } from "./llm.js";
 import { chatComplete, LlmError } from "./llm.js";
-import type { RunLogTest } from "./runlog.js";
+import type { RunLogAttempt, RunLogTest } from "./runlog.js";
 import { maxTokens } from "./config.js";
 import { findTestFiles } from "./untested.js";
 
@@ -75,6 +75,10 @@ export interface GenerateReport {
   readonly usageByModel: Readonly<Record<string, LlmUsage>>;
   /** Per-test repair outcomes, one entry per attempted test. */
   readonly testRepairs: readonly RunLogTest[];
+  /** Every provider attempt made by generation calls, in order. */
+  readonly generationAttempts: readonly RunLogAttempt[];
+  /** Retries inside generation calls; all attempts count as one generation. */
+  readonly retryCount: number;
   readonly durationMs: number;
 }
 
@@ -723,6 +727,8 @@ export async function generateTests(
   const testPaths = resolveTestPaths(functions);
   const runStarted = Date.now();
   const models: string[] = [];
+  const generationAttempts: RunLogAttempt[] = [];
+  let retryCount = 0;
   const usageByModel: Record<string, LlmUsage> = {};
   let usage: LlmUsage = { ...EMPTY_USAGE };
 
@@ -755,6 +761,7 @@ export async function generateTests(
     let lastErrors: string[] = [];
     let done = false;
     let truncated = false;
+    let modelFailed = false;
     let repairAttempted = false;
     let repaired = false;
     for (let attempt = 1; attempt <= MAX_ATTEMPTS && !done; attempt += 1) {
@@ -790,13 +797,32 @@ export async function generateTests(
           } else if (error.model !== undefined && !models.includes(error.model)) {
             models.push(error.model);
           }
+          if (error.attempts !== undefined) {
+            retryCount += error.retryCount ?? 0;
+            for (const attempt of error.attempts) {
+              generationAttempts.push({
+                model: attempt.model,
+                finish_reason: attempt.finishReason,
+                tokens: attempt.usage.totalTokens,
+              });
+            }
+          }
         }
+        modelFailed = true;
         failures.push({
           func,
           reason: "model",
           error: (error as Error).message,
         });
         break;
+      }
+      retryCount += answer.retryCount ?? 0;
+      for (const attempt of answer.attempts ?? []) {
+        generationAttempts.push({
+          model: attempt.model,
+          finish_reason: attempt.finishReason,
+          tokens: attempt.usage.totalTokens,
+        });
       }
       usage = addUsage(usage, answer.usage);
       if (!models.includes(answer.model)) {
@@ -854,7 +880,9 @@ export async function generateTests(
 
     if (!done) {
       rmSync(join(root, testPath), { force: true });
-      if (truncated) {
+      if (modelFailed) {
+        // The model failure was already recorded above.
+      } else if (truncated) {
         failures.push({
           func,
           reason: "truncated",
@@ -878,6 +906,8 @@ export async function generateTests(
     usage,
     usageByModel,
     testRepairs,
+    generationAttempts,
+    retryCount,
     durationMs: Date.now() - runStarted,
   };
 }

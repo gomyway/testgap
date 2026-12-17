@@ -244,6 +244,14 @@ async function scriptedChat(path: string): Promise<GenerateChat> {
       usage: { promptTokens: 0, completionTokens: 0, reasoningTokens: 0, totalTokens: 0 },
       ms: 0,
       finishReason: "stop",
+      retryCount: 0,
+      attempts: [
+        {
+          model: "scripted-mock",
+          finishReason: "stop",
+          usage: { promptTokens: 0, completionTokens: 0, reasoningTokens: 0, totalTokens: 0 },
+        },
+      ],
     };
   };
 }
@@ -653,6 +661,8 @@ async function runCommand(
         truncated,
         usageByModel: report.models.length > 0 ? report.usageByModel : {},
         testRepairs: report.testRepairs,
+        generationAttempts: report.generationAttempts,
+        retryCount: report.retryCount,
         usage: report.usage,
         durationMs: Date.now() - runStarted,
         headResults: runReport.results.map((test) => ({
