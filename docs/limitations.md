@@ -1,10 +1,11 @@
 # Known limitations
 
-## Live retry run on ky PR 880 did not keep a test — 2026-12-17
+## Live run on ky PR 880 kept no test
 
 - Pull request: https://github.com/sindresorhus/ky/pull/880
-- Limitation: the first model answer can be cut off at the token limit
-  (`finish_reason: length`), and an automatic retry recovers a non-empty
-  answer. Even then, a generated test can still fail on the unchanged head,
-  or keep a compile error after the single repair pass, so no test is kept
-  for that pull request.
+- Committed PASS record for the same pull request:
+  [`examples/real-diffs/ky-pr-880/`](../examples/real-diffs/ky-pr-880/)
+- Limitation: a generated test can fail on the unchanged head, or keep a type
+  error that the repair passes do not fix. Such tests are dropped, and that
+  run reports FAILED. A cut-off answer is recovered by the automatic retry,
+  but no test was kept for that pull request.
