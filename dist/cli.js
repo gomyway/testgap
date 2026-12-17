@@ -601,13 +601,30 @@ function toPosix2(path) {
   return path.split(sep).join("/");
 }
 function walkFiles(directory) {
-  const entries = readdirSync(directory, {
-    recursive: true,
-    withFileTypes: true
-  });
-  return entries.filter((entry2) => entry2.isFile()).map((entry2) => join2(entry2.parentPath, entry2.name)).filter(
-    (path) => !toPosix2(path).split("/").some((segment) => SKIP_DIRECTORIES.has(segment))
-  );
+  const files = [];
+  const visit = (current) => {
+    let entries;
+    try {
+      entries = readdirSync(current, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry2 of entries) {
+      if (entry2.isSymbolicLink()) {
+        continue;
+      }
+      const path = join2(current, entry2.name);
+      if (entry2.isDirectory()) {
+        if (!SKIP_DIRECTORIES.has(entry2.name)) {
+          visit(path);
+        }
+      } else if (entry2.isFile()) {
+        files.push(path);
+      }
+    }
+  };
+  visit(directory);
+  return files;
 }
 function findTestFiles(root) {
   return walkFiles(root).map((path) => toPosix2(relative(root, path))).filter((path) => isTestFile(path)).sort();

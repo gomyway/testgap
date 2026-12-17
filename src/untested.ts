@@ -53,20 +53,40 @@ function toPosix(path: string): string {
   return path.split(sep).join("/");
 }
 
+/**
+ * Lists every regular file under `directory`, walking it by hand.
+ *
+ * Directories named node_modules or .git are skipped at any depth, and
+ * symlinked entries are never descended into (their Dirent type comes from
+ * lstat, not stat), so a node_modules symlink loop or a symlinked source
+ * directory pointing at a parent cannot make the search recurse forever.
+ * Unreadable directories are skipped rather than failing the search.
+ */
 function walkFiles(directory: string): string[] {
-  const entries = readdirSync(directory, {
-    recursive: true,
-    withFileTypes: true,
-  });
-  return entries
-    .filter((entry) => entry.isFile())
-    .map((entry) => join(entry.parentPath, entry.name))
-    .filter(
-      (path) =>
-        !toPosix(path)
-          .split("/")
-          .some((segment) => SKIP_DIRECTORIES.has(segment)),
-    );
+  const files: string[] = [];
+  const visit = (current: string): void => {
+    let entries;
+    try {
+      entries = readdirSync(current, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) {
+        continue;
+      }
+      const path = join(current, entry.name);
+      if (entry.isDirectory()) {
+        if (!SKIP_DIRECTORIES.has(entry.name)) {
+          visit(path);
+        }
+      } else if (entry.isFile()) {
+        files.push(path);
+      }
+    }
+  };
+  visit(directory);
+  return files;
 }
 
 /** Lists test files under `root`, as paths relative to `root`. */
