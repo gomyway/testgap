@@ -599,6 +599,80 @@ describe("cli run repair", () => {
 
 describe("cli run", () => {
   it(
+    "retries an empty length stop once with a larger budget and counts length stops",
+    async () => {
+      const passing = [
+        'import { expect, it } from "vitest";',
+        'import { add } from "../src/math.js";',
+        "",
+        'it("adds", () => {',
+        "  expect(add(1, 2)).toBe(3);",
+        "});",
+        "",
+      ].join("\n");
+      const { root, diffPath, mockPath } = makeProject(passing);
+      const model = "accounts/fireworks/models/llama-v3p1-8b-instruct";
+      writeFileSync(
+        mockPath,
+        JSON.stringify({
+          responses: [
+            {
+              model,
+              choices: [
+                { message: { role: "assistant", content: "" }, finish_reason: "length" },
+              ],
+              usage: { prompt_tokens: 10, completion_tokens: 2048, total_tokens: 2058 },
+            },
+            {
+              model,
+              choices: [
+                { message: { role: "assistant", content: passing }, finish_reason: "stop" },
+              ],
+              usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 },
+            },
+          ],
+        }),
+      );
+
+      const code = await main([
+        "run",
+        "--diff",
+        diffPath,
+        "--root",
+        root,
+        "--mock",
+        mockPath,
+        "--no-mutate",
+        "--format",
+        "json",
+      ]);
+
+      expect(code).toBe(0);
+      const report = JSON.parse(stdout()) as {
+        summary: { generated: number };
+        runLog: {
+          retry_count: number;
+          length_stops: number;
+          tokens: number;
+          attempts: { finish_reason: string | null }[];
+        };
+      };
+      expect(report.summary.generated).toBe(1);
+      expect(report.runLog.retry_count).toBe(1);
+      expect(report.runLog.length_stops).toBe(1);
+      expect(report.runLog.tokens).toBe(2078);
+      expect(report.runLog.attempts.map((attempt) => attempt.finish_reason)).toEqual([
+        "length",
+        "stop",
+      ]);
+      expect(stderr()).toContain(
+        "max_tokens=8192 raised to 32768 and low reasoning effort",
+      );
+    },
+    120_000,
+  );
+
+  it(
     "leaves the analysed tree byte-for-byte unchanged",
     async () => {
       const passing = [

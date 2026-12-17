@@ -20,6 +20,7 @@ import {
   stripFences,
   typeCheck,
 } from "../src/generate.js";
+import * as ts from "typescript";
 import { LlmError } from "../src/llm.js";
 import type { ChatOptions, LlmResult } from "../src/llm.js";
 
@@ -213,6 +214,61 @@ describe("buildPrompt", () => {
     expect(prompt).toContain("Imported type declarations");
     expect(prompt).toContain("export interface Input");
     expect(prompt).toContain("retry?: number | object;");
+  });
+});
+
+describe("typeCheck rootDir coverage", () => {
+  it("type-checks a generated test outside the project's rootDir (TS6059)", () => {
+    const root = makeRoot({
+      "tsconfig.json": JSON.stringify({
+        compilerOptions: {
+          strict: true,
+          rootDir: "src",
+          target: "ES2023",
+          module: "NodeNext",
+          moduleResolution: "NodeNext",
+          skipLibCheck: true,
+          noEmit: true,
+        },
+        include: ["src"],
+      }),
+      "src/math.ts":
+        "export function add(a: number, b: number): number {\n  return a + b;\n}\n",
+      ".testgap/clean.testgap.test.ts": [
+        'import { expect, it } from "vitest";',
+        'import { add } from "../src/math.js";',
+        "",
+        'it("adds", () => {',
+        "  expect(add(1, 2)).toBe(3);",
+        "});",
+        "",
+      ].join("\n"),
+    });
+
+    // Reproduction: compiling the test with the project's own rootDir (src)
+    // reports TS6059, because the generated test lives outside it.
+    const config = JSON.parse(
+      readFileSync(join(root, "tsconfig.json"), "utf8"),
+    ) as Record<string, unknown>;
+    const parsed = ts.parseJsonConfigFileContent(
+      config,
+      ts.sys,
+      root,
+    );
+    const oldProgram = ts.createProgram({
+      rootNames: [join(root, ".testgap/clean.testgap.test.ts")],
+      options: { ...parsed.options, noEmit: true, skipLibCheck: true },
+    });
+    const oldCodes = ts
+      .getPreEmitDiagnostics(oldProgram)
+      .map((diagnostic) => diagnostic.code);
+    expect(oldCodes).toContain(6059);
+
+    // The gate now compiles the test through a generated tsconfig that
+    // extends the project's config and covers the generated test path.
+    const errors = typeCheck(root, ".testgap/clean.testgap.test.ts");
+    expect(errors.join("\n")).not.toContain("TS6059");
+    expect(errors).toEqual([]);
   });
 });
 

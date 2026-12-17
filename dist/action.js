@@ -142,6 +142,9 @@ function renderMarkdown(data) {
   }
   lines.push(`- Model reported by the provider: ${models}`);
   lines.push(`- tokens: ${data.usage.totalTokens}`);
+  if (data.runLog.length_stops > 0) {
+    lines.push(`- length stops: ${data.runLog.length_stops}`);
+  }
   if (data.summary.repairAttempts > 0) {
     lines.push(`- repair attempts: ${data.summary.repairAttempts}`);
     lines.push(`- repair passes: ${data.summary.repairPasses}`);

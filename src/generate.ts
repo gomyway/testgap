@@ -650,23 +650,82 @@ function diagnosticKey(diagnostic: ts.Diagnostic): string {
  * The compiler is bundled into the build, so this works without any
  * `node_modules` of its own.
  */
+/** Name of the generated, throwaway tsconfig placed next to the test. */
+const GENERATED_TSCONFIG = "tsconfig.testgap.json";
+
+/**
+ * Root files and compiler options for type-checking the generated test.
+ *
+ * When the project ships a tsconfig, a generated tsconfig next to the test
+ * extends it and re-aims `rootDir` at the repository root while listing the
+ * test as its only input, so a generated test that lives outside the
+ * project's own `rootDir` (`.testgap/` next to `src/`) no longer fails with
+ * TS6059 - while the project's own paths, lib and strict flags stay in force.
+ * Without a project tsconfig the base options are used unchanged.
+ */
+function testProgramInputs(
+  root: string,
+  file: string,
+): { rootNames: string[]; options: ts.CompilerOptions } {
+  const testFile = join(root, file);
+  const baseOptions: ts.CompilerOptions = {
+    ...BASE_COMPILER_OPTIONS,
+    noEmit: true,
+    skipLibCheck: true,
+  };
+  if (projectCompilerOptions(root) === null) {
+    return { rootNames: [testFile], options: baseOptions };
+  }
+  const testDir = join(root, dirname(file));
+  const configPath = join(testDir, GENERATED_TSCONFIG);
+  const generated = {
+    extends: toPosix(relative(testDir, join(root, "tsconfig.json"))),
+    compilerOptions: {
+      rootDir: toPosix(relative(testDir, root)) || ".",
+    },
+    files: [toPosix(relative(testDir, testFile))],
+  };
+  writeFileSync(configPath, JSON.stringify(generated));
+  try {
+    const configFile = ts.readConfigFile(configPath, ts.sys.readFile);
+    const parsed = ts.parseJsonConfigFileContent(
+      configFile.config ?? {},
+      ts.sys,
+      testDir,
+    );
+    const options: ts.CompilerOptions = {
+      ...baseOptions,
+      ...parsed.options,
+      noEmit: true,
+      skipLibCheck: true,
+    };
+    return {
+      rootNames:
+        parsed.fileNames.length > 0 ? parsed.fileNames : [testFile],
+      options,
+    };
+  } finally {
+    rmSync(configPath, { force: true });
+  }
+}
+
 export function typeCheck(root: string, file: string): string[] {
   const projectOptions = projectCompilerOptions(root);
-  const options: ts.CompilerOptions = {
+  const baselineOptions: ts.CompilerOptions = {
     ...BASE_COMPILER_OPTIONS,
     ...(projectOptions ?? {}),
     noEmit: true,
     skipLibCheck: true,
   };
-  const testFile = join(root, file);
-  const testPath = resolve(testFile);
+  const testPath = resolve(join(root, file));
   const baselineFiles = projectFileNames(root).filter(
     (name) => resolve(name) !== testPath,
   );
   const baseline = new Set(
-    diagnosticsFor(baselineFiles, options).map(diagnosticKey),
+    diagnosticsFor(baselineFiles, baselineOptions).map(diagnosticKey),
   );
-  return diagnosticsFor([testFile], options)
+  const programInputs = testProgramInputs(root, file);
+  return diagnosticsFor(programInputs.rootNames, programInputs.options)
     .filter((diagnostic) => {
       const inTest =
         diagnostic.file !== undefined &&
@@ -839,9 +898,10 @@ export async function generateTests(
       );
 
       if (answer.finishReason === "length") {
-        // The output was cut off at the token budget even after the transport
-        // retried once with double the budget. This is neither a compile nor a
-        // test failure, so it gets its own reason.
+        // The output was cut off at the token budget even after the client
+        // retried once with the budget raised to the cap and low reasoning
+        // effort. This is neither a compile nor a test failure, so it gets its
+        // own reason.
         truncated = true;
         break;
       }

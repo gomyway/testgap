@@ -376,7 +376,7 @@ function maxOldSpaceMb() {
   const configured = Number(process.env["TESTGAP_MAX_OLD_SPACE_MB"]);
   return Number.isInteger(configured) && configured > 0 ? configured : DEFAULT_MAX_OLD_SPACE_MB;
 }
-var DEFAULT_MAX_TOKENS = 4096;
+var DEFAULT_MAX_TOKENS = 8192;
 function maxTokens() {
   const configured = Number(process.env["TESTGAP_MAX_TOKENS"]);
   return Number.isInteger(configured) && configured > 0 ? configured : DEFAULT_MAX_TOKENS;
@@ -1144,23 +1144,65 @@ function diagnosticKey(diagnostic) {
   const text = ts3.flattenDiagnosticMessageText(diagnostic.messageText, "\n");
   return `${diagnostic.file?.fileName ?? ""}:${diagnostic.code}:${text}`;
 }
+var GENERATED_TSCONFIG = "tsconfig.testgap.json";
+function testProgramInputs(root, file) {
+  const testFile = join3(root, file);
+  const baseOptions = {
+    ...BASE_COMPILER_OPTIONS,
+    noEmit: true,
+    skipLibCheck: true
+  };
+  if (projectCompilerOptions(root) === null) {
+    return { rootNames: [testFile], options: baseOptions };
+  }
+  const testDir = join3(root, dirname2(file));
+  const configPath = join3(testDir, GENERATED_TSCONFIG);
+  const generated = {
+    extends: toPosix3(relative2(testDir, join3(root, "tsconfig.json"))),
+    compilerOptions: {
+      rootDir: toPosix3(relative2(testDir, root)) || "."
+    },
+    files: [toPosix3(relative2(testDir, testFile))]
+  };
+  writeFileSync(configPath, JSON.stringify(generated));
+  try {
+    const configFile = ts3.readConfigFile(configPath, ts3.sys.readFile);
+    const parsed = ts3.parseJsonConfigFileContent(
+      configFile.config ?? {},
+      ts3.sys,
+      testDir
+    );
+    const options = {
+      ...baseOptions,
+      ...parsed.options,
+      noEmit: true,
+      skipLibCheck: true
+    };
+    return {
+      rootNames: parsed.fileNames.length > 0 ? parsed.fileNames : [testFile],
+      options
+    };
+  } finally {
+    rmSync(configPath, { force: true });
+  }
+}
 function typeCheck(root, file) {
   const projectOptions = projectCompilerOptions(root);
-  const options = {
+  const baselineOptions = {
     ...BASE_COMPILER_OPTIONS,
     ...projectOptions ?? {},
     noEmit: true,
     skipLibCheck: true
   };
-  const testFile = join3(root, file);
-  const testPath = resolve(testFile);
+  const testPath = resolve(join3(root, file));
   const baselineFiles = projectFileNames(root).filter(
     (name) => resolve(name) !== testPath
   );
   const baseline = new Set(
-    diagnosticsFor(baselineFiles, options).map(diagnosticKey)
+    diagnosticsFor(baselineFiles, baselineOptions).map(diagnosticKey)
   );
-  return diagnosticsFor([testFile], options).filter((diagnostic) => {
+  const programInputs = testProgramInputs(root, file);
+  return diagnosticsFor(programInputs.rootNames, programInputs.options).filter((diagnostic) => {
     const inTest = diagnostic.file !== void 0 && resolve(diagnostic.file.fileName) === testPath;
     return inTest || !baseline.has(diagnosticKey(diagnostic));
   }).map(formatDiagnostic);
@@ -1524,6 +1566,11 @@ function buildRunLogEntry(source, functionsMapped) {
     repaired: test.repaired,
     runner_config_error: test.runner_config_error ?? null
   }));
+  const attempts = (source.attempts ?? []).map((attempt) => ({
+    model: attempt.model,
+    finish_reason: attempt.finish_reason,
+    tokens: attempt.tokens
+  }));
   return {
     time: (/* @__PURE__ */ new Date()).toISOString(),
     model,
@@ -1548,11 +1595,10 @@ function buildRunLogEntry(source, functionsMapped) {
     repaired: tests.filter((test) => test.repaired).length,
     runner_config_error: tests.find((test) => test.runner_config_error !== null)?.runner_config_error ?? null,
     retry_count: source.retryCount ?? 0,
-    attempts: (source.attempts ?? []).map((attempt) => ({
-      model: attempt.model,
-      finish_reason: attempt.finish_reason,
-      tokens: attempt.tokens
-    }))
+    length_stops: attempts.filter(
+      (attempt) => attempt.finish_reason === "length"
+    ).length,
+    attempts
   };
 }
 function runLogLine(entry2) {
@@ -1724,6 +1770,9 @@ function renderMarkdown(data) {
   }
   lines.push(`- Model reported by the provider: ${models}`);
   lines.push(`- tokens: ${data.usage.totalTokens}`);
+  if (data.runLog.length_stops > 0) {
+    lines.push(`- length stops: ${data.runLog.length_stops}`);
+  }
   if (data.summary.repairAttempts > 0) {
     lines.push(`- repair attempts: ${data.summary.repairAttempts}`);
     lines.push(`- repair passes: ${data.summary.repairPasses}`);
@@ -2557,7 +2606,7 @@ Options:
   --format <md|json>    render a report instead of the line output (run)
   --out <path>          write the report to a file (requires --format)
   --model <id>          model id override
-  --max-tokens <n>      generation token budget (default 4096; also TESTGAP_MAX_TOKENS)
+  --max-tokens <n>      generation token budget (default 8192; also TESTGAP_MAX_TOKENS)
   --base-url <url>      API base URL override
   --no-mutate           skip the mutation stage (run)
   --help                show this help

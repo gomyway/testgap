@@ -224,6 +224,7 @@ describe("generation retry fields", () => {
     );
 
     expect(entry.retry_count).toBe(1);
+    expect(entry.length_stops).toBe(1);
     expect(entry.attempts).toEqual([
       { model: "model-first", finish_reason: "length", tokens: 105 },
       { model: "model-second", finish_reason: "stop", tokens: 27 },
@@ -234,6 +235,7 @@ describe("generation retry fields", () => {
     const entry = buildRunLogEntry(BASE, 1);
 
     expect(entry.retry_count).toBe(0);
+    expect(entry.length_stops).toBe(0);
     expect(entry.attempts).toEqual([]);
   });
 });

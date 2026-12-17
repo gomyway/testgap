@@ -56,7 +56,7 @@ export function maxOldSpaceMb(): number {
  * Routed models can spend part of the budget on reasoning tokens, so the
  * budget is generous enough for the test file itself plus that overhead.
  */
-export const DEFAULT_MAX_TOKENS = 4096;
+export const DEFAULT_MAX_TOKENS = 8192;
 
 /** Resolves the generation token budget for this run. */
 export function maxTokens(): number {

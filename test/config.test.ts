@@ -36,11 +36,11 @@ describe("modelId", () => {
 });
 
 describe("maxTokens", () => {
-  it("defaults to at least 4096", () => {
+  it("defaults above 4096", () => {
     const saved = process.env["TESTGAP_MAX_TOKENS"];
     delete process.env["TESTGAP_MAX_TOKENS"];
     try {
-      expect(DEFAULT_MAX_TOKENS).toBeGreaterThanOrEqual(4096);
+      expect(DEFAULT_MAX_TOKENS).toBeGreaterThan(4096);
       expect(maxTokens()).toBe(DEFAULT_MAX_TOKENS);
     } finally {
       if (saved !== undefined) {

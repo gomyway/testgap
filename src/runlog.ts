@@ -174,6 +174,8 @@ export interface RunLogEntry {
   readonly runner_config_error: string | null;
   /** Retries inside generation calls; all attempts count as one generation. */
   readonly retry_count: number;
+  /** Provider attempts that stopped at the token budget (`finish_reason: length`). */
+  readonly length_stops: number;
   /** Every provider attempt made by generation calls, in order. */
   readonly attempts: readonly RunLogAttempt[];
 }
@@ -205,6 +207,11 @@ export function buildRunLogEntry(
     repaired: test.repaired,
     runner_config_error: test.runner_config_error ?? null,
   }));
+  const attempts = (source.attempts ?? []).map((attempt) => ({
+    model: attempt.model,
+    finish_reason: attempt.finish_reason,
+    tokens: attempt.tokens,
+  }));
   return {
     time: new Date().toISOString(),
     model,
@@ -231,11 +238,10 @@ export function buildRunLogEntry(
       tests.find((test) => test.runner_config_error !== null)
         ?.runner_config_error ?? null,
     retry_count: source.retryCount ?? 0,
-    attempts: (source.attempts ?? []).map((attempt) => ({
-      model: attempt.model,
-      finish_reason: attempt.finish_reason,
-      tokens: attempt.tokens,
-    })),
+    length_stops: attempts.filter(
+      (attempt) => attempt.finish_reason === "length",
+    ).length,
+    attempts,
   };
 }
 

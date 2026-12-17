@@ -96,7 +96,7 @@ Options:
   --format <md|json>    render a report instead of the line output (run)
   --out <path>          write the report to a file (requires --format)
   --model <id>          model id override
-  --max-tokens <n>      generation token budget (default 4096; also TESTGAP_MAX_TOKENS)
+  --max-tokens <n>      generation token budget (default 8192; also TESTGAP_MAX_TOKENS)
   --base-url <url>      API base URL override
   --no-mutate           skip the mutation stage (run)
   --help                show this help

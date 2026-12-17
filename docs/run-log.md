@@ -31,6 +31,12 @@ Fields:
   `repaired` (true when the repaired test passed the TypeScript check).
 - `repairAttempts`, `repaired` — totals of the two per-test repair fields,
   also shown in the run summary and the report.
+- `retry_count` — retries inside generation calls; all attempts count as a
+  single generation.
+- `length_stops` — provider attempts that stopped at the token budget
+  (`finish_reason: length`), including attempts that were retried.
+- `attempts` — every provider attempt made by generation calls, in order,
+  with the reported `model`, `finish_reason` and `tokens`.
 
 Where it appears:
 
