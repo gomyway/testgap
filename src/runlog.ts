@@ -33,6 +33,8 @@ export interface RunLogTest {
   readonly repair_passes: number;
   /** True when the repaired test passed the TypeScript check. */
   readonly repaired: boolean;
+  /** Set when the target Vitest config could not be loaded for this test. */
+  readonly runner_config_error?: string | null;
 }
 
 /** What a run produces, structurally (kept free of module cycles). */
@@ -94,6 +96,8 @@ export interface RunLogEntry {
   readonly repairPasses: number;
   /** Tests whose repaired version passed the TypeScript check. */
   readonly repaired: number;
+  /** First runner configuration error recorded for a test, or null. */
+  readonly runner_config_error: string | null;
   /** Retries inside generation calls; all attempts count as one generation. */
   readonly retry_count: number;
   /** Every provider attempt made by generation calls, in order. */
@@ -125,6 +129,7 @@ export function buildRunLogEntry(
     repair_attempts: test.repair_attempts,
     repair_passes: test.repair_passes,
     repaired: test.repaired,
+    runner_config_error: test.runner_config_error ?? null,
   }));
   return {
     time: new Date().toISOString(),
@@ -143,6 +148,9 @@ export function buildRunLogEntry(
     repairAttempts: tests.reduce((sum, test) => sum + test.repair_attempts, 0),
     repairPasses: tests.reduce((sum, test) => sum + test.repair_passes, 0),
     repaired: tests.filter((test) => test.repaired).length,
+    runner_config_error:
+      tests.find((test) => test.runner_config_error !== null)
+        ?.runner_config_error ?? null,
     retry_count: source.retryCount ?? 0,
     attempts: (source.attempts ?? []).map((attempt) => ({
       model: attempt.model,

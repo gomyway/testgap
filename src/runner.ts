@@ -17,14 +17,17 @@ import { spawnSync } from "node:child_process";
 import {
   cpSync,
   existsSync,
+  lstatSync,
+  mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join, relative, sep } from "node:path";
+import { basename, dirname, join, relative, sep } from "node:path";
 import { modulesDirectory, vitestBin } from "./deps.js";
 import type { ChangedFunction } from "./functions.js";
 import { mutateFunction, type Mutant } from "./mutate.js";
@@ -89,6 +92,11 @@ export interface RunReport {
   readonly output: string;
   /** True only when every file ran and every test passed. */
   readonly ok: boolean;
+  /**
+   * Set when the target package's own Vitest config could not be loaded; the
+   * run is then a runner configuration error, not a test failure on head.
+   */
+  readonly runnerConfigError: string | null;
 }
 
 /** Options for one run. */
@@ -188,6 +196,142 @@ export function parseReport(
   return { results, collectionErrors };
 }
 
+
+const TARGET_CONFIG_NAMES = [
+  "vitest.config.ts",
+  "vitest.config.mts",
+  "vitest.config.js",
+  "vitest.config.mjs",
+  "vitest.config.cjs",
+  "vite.config.ts",
+  "vite.config.mts",
+  "vite.config.js",
+  "vite.config.mjs",
+] as const;
+
+const WRAPPER_CONFIG = "vitest.testgap.config.mts";
+
+/** Finds a Vitest or Vite config file inside one directory. */
+function configIn(directory: string): string | null {
+  for (const name of TARGET_CONFIG_NAMES) {
+    const candidate = join(directory, name);
+    if (existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+/**
+ * Finds the target package's own Vitest config inside the workspace: at the
+ * workspace root first, then in a package nested under packages/<name>.
+ */
+export function findTargetConfig(workspace: string): string | null {
+  const rootConfig = configIn(workspace);
+  if (rootConfig !== null) {
+    return rootConfig;
+  }
+  const packages = join(workspace, "packages");
+  if (!existsSync(packages)) {
+    return null;
+  }
+  for (const entry of readdirSync(packages, { withFileTypes: true })
+    .filter((candidate) => candidate.isDirectory())
+    .map((candidate) => candidate.name)
+    .sort()) {
+    const nested = configIn(join(packages, entry));
+    if (nested !== null) {
+      return nested;
+    }
+  }
+  return null;
+}
+
+/**
+ * Makes the target package resolvable by its own name from the workspace's
+ * and the package's node_modules, so a config that imports its own package
+ * loads inside the sandbox workspace.
+ */
+function linkSelfPackage(workspace: string, packageRoot: string): void {
+  const packageJson = join(packageRoot, "package.json");
+  if (!existsSync(packageJson)) {
+    return;
+  }
+  let name: string | undefined;
+  try {
+    name = (JSON.parse(readFileSync(packageJson, "utf8")) as { name?: string }).name;
+  } catch {
+    return;
+  }
+  if (typeof name !== "string" || name.length === 0) {
+    return;
+  }
+  // The workspace node_modules may be a shared symlink to the tool's own
+  // modules directory; replace it with a private directory of links so a
+  // self-link never writes into the shared tool install.
+  const workspaceModules = join(workspace, "node_modules");
+  if (existsSync(workspaceModules) && lstatSync(workspaceModules).isSymbolicLink()) {
+    const shared = modulesDirectory();
+    rmSync(workspaceModules, { force: true });
+    mkdirSync(workspaceModules, { recursive: true });
+    for (const entry of readdirSync(shared)) {
+      try {
+        symlinkSync(join(shared, entry), join(workspaceModules, entry));
+      } catch {
+        // best effort
+      }
+    }
+  }
+  const roots = new Set<string>([workspace, packageRoot]);
+  for (const base of roots) {
+    const nodeModules = join(base, "node_modules");
+    mkdirSync(nodeModules, { recursive: true });
+    const target = join(nodeModules, name);
+    if (existsSync(target)) {
+      continue;
+    }
+    mkdirSync(dirname(target), { recursive: true });
+    try {
+      symlinkSync(packageRoot, target, "dir");
+    } catch {
+      // A self-link is best effort; Vitest reports a config error if it fails.
+    }
+  }
+}
+
+function writeWrapperConfig(workspace: string, targetConfig: string): void {
+  const relativeConfig = toPosix(relative(workspace, targetConfig));
+  const specifier = relativeConfig.startsWith(".")
+    ? relativeConfig
+    : `./${relativeConfig}`;
+  const content = `import { defineConfig, mergeConfig } from "vitest/config";
+import target from "${specifier}";
+
+const overrides = defineConfig({
+  test: {
+    include: ["**/.testgap/**/*.testgap.test.ts"],
+    environment: "node",
+    cache: false,
+  },
+});
+
+export default mergeConfig((target ?? {}) as Record<string, unknown>, overrides);
+`;
+  writeFileSync(join(workspace, WRAPPER_CONFIG), content);
+}
+
+function configLoadError(output: string): string | null {
+  const clean = output.replace(/\u001b\[[0-9;]*m/g, "");
+  const lines = clean.split("\n").map((line) => line.trim()).filter((line) => line.length > 0);
+  const configLine = lines.find((line) =>
+    /(failed to load|error while loading|loading .*config|cannot find (module|package)|ERR_MODULE_NOT_FOUND|ERR_PACKAGE_PATH_NOT_EXPORTED|failed to resolve import)/i.test(line),
+  );
+  if (configLine !== undefined) {
+    return `runner_config_error: ${configLine.slice(0, 500)}`;
+  }
+  return null;
+}
+
 /**
  * Installs the analysed project's own dependencies inside a throwaway
  * workspace.
@@ -251,7 +395,13 @@ export function createWorkspace(root: string): string {
   });
   symlinkSync(modules, join(workspace, "node_modules"), "dir");
   installProjectDependencies(workspace);
-  writeFileSync(join(workspace, "vitest.runner.config.ts"), RUNNER_CONFIG);
+  const targetConfig = findTargetConfig(workspace);
+  if (targetConfig !== null) {
+    linkSelfPackage(workspace, dirname(targetConfig));
+    writeWrapperConfig(workspace, targetConfig);
+  } else {
+    writeFileSync(join(workspace, "vitest.runner.config.ts"), RUNNER_CONFIG);
+  }
   return workspace;
 }
 
@@ -284,6 +434,8 @@ export function runInWorkspace(
     );
   }
 
+  const targetConfig = findTargetConfig(workspace);
+  const configFile = targetConfig === null ? "vitest.runner.config.ts" : WRAPPER_CONFIG;
   const reportFile = "vitest-report.json";
   const vitestArgs = [
     bin,
@@ -291,7 +443,7 @@ export function runInWorkspace(
     "--root",
     workspace,
     "--config",
-    "vitest.runner.config.ts",
+    configFile,
     "--reporter=json",
     "--outputFile",
     reportFile,
@@ -317,7 +469,11 @@ export function runInWorkspace(
 
   let results: TestResult[] = [];
   let collectionErrors: SuiteFailure[] = [];
-  if (existsSync(reportPath)) {
+  let runnerConfigError: string | null = null;
+  if (!existsSync(reportPath) && !timedOut && targetConfig !== null && result.status !== 0) {
+    runnerConfigError = configLoadError(output);
+  }
+  if (runnerConfigError === null && existsSync(reportPath)) {
     try {
       const parsed = parseReport(readFileSync(reportPath, "utf8"), workspace);
       results = parsed.results;
@@ -330,7 +486,7 @@ export function runInWorkspace(
         },
       ];
     }
-  } else if (!timedOut && result.status !== 0) {
+  } else if (runnerConfigError === null && !timedOut && result.status !== 0) {
     collectionErrors = [
       {
         file: "",
@@ -346,7 +502,8 @@ export function runInWorkspace(
     !timedOut &&
     result.status === 0 &&
     failed === 0 &&
-    collectionErrors.length === 0;
+    collectionErrors.length === 0 &&
+    runnerConfigError === null;
 
   return {
     results,
@@ -358,6 +515,7 @@ export function runInWorkspace(
     timedOut,
     output,
     ok,
+    runnerConfigError,
   };
 }
 
@@ -400,6 +558,8 @@ export interface MutationOutcome {
   readonly verified: boolean;
   /** Mutant runs that could not be evaluated at all. */
   readonly errors: readonly string[];
+  /** Set when the target Vitest config could not be loaded. */
+  readonly runnerConfigError: string | null;
 }
 
 /**
@@ -423,6 +583,20 @@ export function verifyInWorkspace(
     const original = readFileSync(modulePath, "utf8");
 
     const baseline = runInWorkspace(workspace, [entry.testFile], options);
+    if (baseline.runnerConfigError !== null) {
+      outcomes.push({
+        functionId: entry.func.id,
+        testFile: entry.testFile,
+        baselinePassed: false,
+        mutants: [],
+        killed: [],
+        survived: [],
+        verified: false,
+        errors: [],
+        runnerConfigError: baseline.runnerConfigError,
+      });
+      continue;
+    }
     const baselinePassed =
       baseline.ok && baseline.passed > 0 && baseline.failed === 0;
     if (!baselinePassed) {
@@ -435,6 +609,7 @@ export function verifyInWorkspace(
         survived: [],
         verified: false,
         errors: baseline.collectionErrors.map((failure) => failure.message),
+        runnerConfigError: null,
       });
       continue;
     }
@@ -472,6 +647,7 @@ export function verifyInWorkspace(
       survived,
       verified: killed.length > 0,
       errors,
+      runnerConfigError: null,
     });
   }
   return outcomes;

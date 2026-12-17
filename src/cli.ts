@@ -525,6 +525,7 @@ async function runCommand(
               timedOut: false,
               output: "",
               ok: true,
+              runnerConfigError: null,
             };
       for (const test of runReport.results) {
         if (human) {
@@ -548,6 +549,8 @@ async function runCommand(
       let verified = 0;
       let dropped = 0;
       let failedBaseline = 0;
+      let runnerConfigErrors = 0;
+      const runnerConfigByTest = new Map<string, string>();
       const verifiedTests: VerifiedTest[] = [];
       const droppedTests: DroppedTest[] = [];
       for (const failure of report.failures) {
@@ -611,7 +614,19 @@ async function runCommand(
           for (const error of outcome.errors) {
             process.stderr.write(`ERROR mutant ${error}\n`);
           }
-          if (!outcome.baselinePassed) {
+          if (outcome.runnerConfigError !== null) {
+            runnerConfigErrors += 1;
+            runnerConfigByTest.set(outcome.testFile, outcome.runnerConfigError);
+            droppedTests.push({
+              functionId: outcome.functionId,
+              testFile: outcome.testFile,
+              reason: `runner config error: ${outcome.runnerConfigError}`,
+            });
+            process.stderr.write(
+              `ERROR runner config ${outcome.testFile}: ${outcome.runnerConfigError}\n`,
+            );
+            rmSync(join(workspace, outcome.testFile), { force: true });
+          } else if (!outcome.baselinePassed) {
             failedBaseline += 1;
             droppedTests.push({
               functionId: outcome.functionId,
@@ -660,7 +675,10 @@ async function runCommand(
         providerModels: report.models,
         truncated,
         usageByModel: report.models.length > 0 ? report.usageByModel : {},
-        testRepairs: report.testRepairs,
+        testRepairs: report.testRepairs.map((test) => ({
+          ...test,
+          runner_config_error: runnerConfigByTest.get(test.id) ?? null,
+        })),
         generationAttempts: report.generationAttempts,
         retryCount: report.retryCount,
         usage: report.usage,
@@ -701,6 +719,9 @@ async function runCommand(
           process.stdout.write(
             `${runReport.collectionErrors.length} collection error(s)\n`,
           );
+        }
+        if (runnerConfigErrors > 0) {
+          process.stdout.write(`${runnerConfigErrors} runner config error(s)\n`);
         }
         if (options.noMutate) {
           process.stdout.write("mutation stage skipped (--no-mutate)\n");

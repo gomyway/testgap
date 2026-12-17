@@ -99,8 +99,20 @@ describe("buildRunLogEntry", () => {
     );
 
     expect(entry.tests).toEqual([
-      { id: "src/a.ts#a", repair_attempts: 1, repair_passes: 2, repaired: true },
-      { id: "src/b.ts#b", repair_attempts: 0, repair_passes: 0, repaired: false },
+      {
+        id: "src/a.ts#a",
+        repair_attempts: 1,
+        repair_passes: 2,
+        repaired: true,
+        runner_config_error: null,
+      },
+      {
+        id: "src/b.ts#b",
+        repair_attempts: 0,
+        repair_passes: 0,
+        repaired: false,
+        runner_config_error: null,
+      },
     ]);
     expect(entry.repairAttempts).toBe(1);
     expect(entry.repairPasses).toBe(2);

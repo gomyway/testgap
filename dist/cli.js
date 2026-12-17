@@ -2,7 +2,7 @@
 
 // src/cli.ts
 import { appendFileSync, readFileSync as readFileSync6, realpathSync, rmSync as rmSync5, writeFileSync as writeFileSync4 } from "fs";
-import { dirname as dirname5, join as join9, resolve as resolve2 } from "path";
+import { dirname as dirname6, join as join9, resolve as resolve2 } from "path";
 import { fileURLToPath as fileURLToPath2, pathToFileURL } from "url";
 
 // src/diff.ts
@@ -1410,7 +1410,8 @@ function buildRunLogEntry(source, functionsMapped) {
     id: test.id,
     repair_attempts: test.repair_attempts,
     repair_passes: test.repair_passes,
-    repaired: test.repaired
+    repaired: test.repaired,
+    runner_config_error: test.runner_config_error ?? null
   }));
   return {
     time: (/* @__PURE__ */ new Date()).toISOString(),
@@ -1429,6 +1430,7 @@ function buildRunLogEntry(source, functionsMapped) {
     repairAttempts: tests.reduce((sum, test) => sum + test.repair_attempts, 0),
     repairPasses: tests.reduce((sum, test) => sum + test.repair_passes, 0),
     repaired: tests.filter((test) => test.repaired).length,
+    runner_config_error: tests.find((test) => test.runner_config_error !== null)?.runner_config_error ?? null,
     retry_count: source.retryCount ?? 0,
     attempts: (source.attempts ?? []).map((attempt) => ({
       model: attempt.model,
@@ -1670,14 +1672,17 @@ import { spawnSync as spawnSync3 } from "child_process";
 import {
   cpSync,
   existsSync as existsSync5,
+  lstatSync,
+  mkdirSync as mkdirSync2,
   mkdtempSync as mkdtempSync3,
+  readdirSync as readdirSync2,
   readFileSync as readFileSync5,
   rmSync as rmSync4,
   symlinkSync,
   writeFileSync as writeFileSync3
 } from "fs";
 import { tmpdir as tmpdir3 } from "os";
-import { basename as basename2, join as join8, relative as relative3, sep as sep3 } from "path";
+import { basename as basename2, dirname as dirname5, join as join8, relative as relative3, sep as sep3 } from "path";
 
 // src/mutate.ts
 import * as ts4 from "typescript";
@@ -2064,6 +2069,114 @@ function parseReport(raw, root) {
   }
   return { results, collectionErrors };
 }
+var TARGET_CONFIG_NAMES = [
+  "vitest.config.ts",
+  "vitest.config.mts",
+  "vitest.config.js",
+  "vitest.config.mjs",
+  "vitest.config.cjs",
+  "vite.config.ts",
+  "vite.config.mts",
+  "vite.config.js",
+  "vite.config.mjs"
+];
+var WRAPPER_CONFIG = "vitest.testgap.config.mts";
+function configIn(directory) {
+  for (const name of TARGET_CONFIG_NAMES) {
+    const candidate = join8(directory, name);
+    if (existsSync5(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+function findTargetConfig(workspace) {
+  const rootConfig = configIn(workspace);
+  if (rootConfig !== null) {
+    return rootConfig;
+  }
+  const packages = join8(workspace, "packages");
+  if (!existsSync5(packages)) {
+    return null;
+  }
+  for (const entry2 of readdirSync2(packages, { withFileTypes: true }).filter((candidate) => candidate.isDirectory()).map((candidate) => candidate.name).sort()) {
+    const nested = configIn(join8(packages, entry2));
+    if (nested !== null) {
+      return nested;
+    }
+  }
+  return null;
+}
+function linkSelfPackage(workspace, packageRoot2) {
+  const packageJson = join8(packageRoot2, "package.json");
+  if (!existsSync5(packageJson)) {
+    return;
+  }
+  let name;
+  try {
+    name = JSON.parse(readFileSync5(packageJson, "utf8")).name;
+  } catch {
+    return;
+  }
+  if (typeof name !== "string" || name.length === 0) {
+    return;
+  }
+  const workspaceModules = join8(workspace, "node_modules");
+  if (existsSync5(workspaceModules) && lstatSync(workspaceModules).isSymbolicLink()) {
+    const shared = modulesDirectory();
+    rmSync4(workspaceModules, { force: true });
+    mkdirSync2(workspaceModules, { recursive: true });
+    for (const entry2 of readdirSync2(shared)) {
+      try {
+        symlinkSync(join8(shared, entry2), join8(workspaceModules, entry2));
+      } catch {
+      }
+    }
+  }
+  const roots = /* @__PURE__ */ new Set([workspace, packageRoot2]);
+  for (const base of roots) {
+    const nodeModules = join8(base, "node_modules");
+    mkdirSync2(nodeModules, { recursive: true });
+    const target = join8(nodeModules, name);
+    if (existsSync5(target)) {
+      continue;
+    }
+    mkdirSync2(dirname5(target), { recursive: true });
+    try {
+      symlinkSync(packageRoot2, target, "dir");
+    } catch {
+    }
+  }
+}
+function writeWrapperConfig(workspace, targetConfig) {
+  const relativeConfig = toPosix3(relative3(workspace, targetConfig));
+  const specifier = relativeConfig.startsWith(".") ? relativeConfig : `./${relativeConfig}`;
+  const content = `import { defineConfig, mergeConfig } from "vitest/config";
+import target from "${specifier}";
+
+const overrides = defineConfig({
+  test: {
+    include: ["**/.testgap/**/*.testgap.test.ts"],
+    environment: "node",
+    cache: false,
+  },
+});
+
+export default mergeConfig((target ?? {}) as Record<string, unknown>, overrides);
+`;
+  writeFileSync3(join8(workspace, WRAPPER_CONFIG), content);
+}
+function configLoadError(output) {
+  const clean = output.replace(/\u001b\[[0-9;]*m/g, "");
+  const lines = clean.split("\n").map((line) => line.trim()).filter((line) => line.length > 0);
+  const configLine = lines.find(
+    (line) => /(failed to load|error while loading|loading .*config|cannot find (module|package)|ERR_MODULE_NOT_FOUND|ERR_PACKAGE_PATH_NOT_EXPORTED|failed to resolve import)/i.test(line)
+  );
+  if (configLine !== void 0) {
+    return `runner_config_error: ${configLine.slice(0, 500)}`;
+  }
+  return null;
+}
 function installProjectDependencies(workspace) {
   if (!existsSync5(join8(workspace, "package.json"))) {
     return false;
@@ -2111,7 +2224,13 @@ function createWorkspace(root) {
   });
   symlinkSync(modules, join8(workspace, "node_modules"), "dir");
   installProjectDependencies(workspace);
-  writeFileSync3(join8(workspace, "vitest.runner.config.ts"), RUNNER_CONFIG);
+  const targetConfig = findTargetConfig(workspace);
+  if (targetConfig !== null) {
+    linkSelfPackage(workspace, dirname5(targetConfig));
+    writeWrapperConfig(workspace, targetConfig);
+  } else {
+    writeFileSync3(join8(workspace, "vitest.runner.config.ts"), RUNNER_CONFIG);
+  }
   return workspace;
 }
 function removeWorkspace(workspace) {
@@ -2129,6 +2248,8 @@ function runInWorkspace(workspace, files, options = {}) {
       "no isolation mechanism is available; refusing to run untrusted tests"
     );
   }
+  const targetConfig = findTargetConfig(workspace);
+  const configFile = targetConfig === null ? "vitest.runner.config.ts" : WRAPPER_CONFIG;
   const reportFile = "vitest-report.json";
   const vitestArgs = [
     bin,
@@ -2136,7 +2257,7 @@ function runInWorkspace(workspace, files, options = {}) {
     "--root",
     workspace,
     "--config",
-    "vitest.runner.config.ts",
+    configFile,
     "--reporter=json",
     "--outputFile",
     reportFile,
@@ -2155,7 +2276,11 @@ function runInWorkspace(workspace, files, options = {}) {
   const output = `${result.stdout ?? ""}${result.stderr ?? ""}`.trim();
   let results = [];
   let collectionErrors = [];
-  if (existsSync5(reportPath)) {
+  let runnerConfigError = null;
+  if (!existsSync5(reportPath) && !timedOut && targetConfig !== null && result.status !== 0) {
+    runnerConfigError = configLoadError(output);
+  }
+  if (runnerConfigError === null && existsSync5(reportPath)) {
     try {
       const parsed = parseReport(readFileSync5(reportPath, "utf8"), workspace);
       results = parsed.results;
@@ -2168,7 +2293,7 @@ function runInWorkspace(workspace, files, options = {}) {
         }
       ];
     }
-  } else if (!timedOut && result.status !== 0) {
+  } else if (runnerConfigError === null && !timedOut && result.status !== 0) {
     collectionErrors = [
       {
         file: "",
@@ -2179,7 +2304,7 @@ function runInWorkspace(workspace, files, options = {}) {
   const passed = results.filter((entry2) => entry2.status === "passed").length;
   const failed = results.filter((entry2) => entry2.status === "failed").length;
   const skipped = results.filter((entry2) => entry2.status === "skipped").length;
-  const ok = !timedOut && result.status === 0 && failed === 0 && collectionErrors.length === 0;
+  const ok = !timedOut && result.status === 0 && failed === 0 && collectionErrors.length === 0 && runnerConfigError === null;
   return {
     results,
     passed,
@@ -2189,7 +2314,8 @@ function runInWorkspace(workspace, files, options = {}) {
     exitCode: result.status,
     timedOut,
     output,
-    ok
+    ok,
+    runnerConfigError
   };
 }
 function verifyInWorkspace(workspace, entries, options = {}) {
@@ -2198,6 +2324,20 @@ function verifyInWorkspace(workspace, entries, options = {}) {
     const modulePath = join8(workspace, entry2.func.file);
     const original = readFileSync5(modulePath, "utf8");
     const baseline = runInWorkspace(workspace, [entry2.testFile], options);
+    if (baseline.runnerConfigError !== null) {
+      outcomes.push({
+        functionId: entry2.func.id,
+        testFile: entry2.testFile,
+        baselinePassed: false,
+        mutants: [],
+        killed: [],
+        survived: [],
+        verified: false,
+        errors: [],
+        runnerConfigError: baseline.runnerConfigError
+      });
+      continue;
+    }
     const baselinePassed = baseline.ok && baseline.passed > 0 && baseline.failed === 0;
     if (!baselinePassed) {
       outcomes.push({
@@ -2208,7 +2348,8 @@ function verifyInWorkspace(workspace, entries, options = {}) {
         killed: [],
         survived: [],
         verified: false,
-        errors: baseline.collectionErrors.map((failure) => failure.message)
+        errors: baseline.collectionErrors.map((failure) => failure.message),
+        runnerConfigError: null
       });
       continue;
     }
@@ -2240,7 +2381,8 @@ function verifyInWorkspace(workspace, entries, options = {}) {
       killed,
       survived,
       verified: killed.length > 0,
-      errors
+      errors,
+      runnerConfigError: null
     });
   }
   return outcomes;
@@ -2604,7 +2746,7 @@ async function runCommand(command, options, root, diffText) {
   }
   if (command === "run") {
     const runStarted = Date.now();
-    const toolRoot = dirname5(dirname5(fileURLToPath2(import.meta.url)));
+    const toolRoot = dirname6(dirname6(fileURLToPath2(import.meta.url)));
     const readOnly = [toolRoot];
     try {
       readOnly.push(modulesDirectory());
@@ -2650,7 +2792,8 @@ async function runCommand(command, options, root, diffText) {
         exitCode: 0,
         timedOut: false,
         output: "",
-        ok: true
+        ok: true,
+        runnerConfigError: null
       };
       for (const test of runReport.results) {
         if (human) {
@@ -2676,6 +2819,8 @@ async function runCommand(command, options, root, diffText) {
       let verified = 0;
       let dropped = 0;
       let failedBaseline = 0;
+      let runnerConfigErrors = 0;
+      const runnerConfigByTest = /* @__PURE__ */ new Map();
       const verifiedTests = [];
       const droppedTests = [];
       for (const failure of report.failures) {
@@ -2730,7 +2875,20 @@ async function runCommand(command, options, root, diffText) {
             process.stderr.write(`ERROR mutant ${error}
 `);
           }
-          if (!outcome.baselinePassed) {
+          if (outcome.runnerConfigError !== null) {
+            runnerConfigErrors += 1;
+            runnerConfigByTest.set(outcome.testFile, outcome.runnerConfigError);
+            droppedTests.push({
+              functionId: outcome.functionId,
+              testFile: outcome.testFile,
+              reason: `runner config error: ${outcome.runnerConfigError}`
+            });
+            process.stderr.write(
+              `ERROR runner config ${outcome.testFile}: ${outcome.runnerConfigError}
+`
+            );
+            rmSync5(join9(workspace, outcome.testFile), { force: true });
+          } else if (!outcome.baselinePassed) {
             failedBaseline += 1;
             droppedTests.push({
               functionId: outcome.functionId,
@@ -2776,7 +2934,10 @@ async function runCommand(command, options, root, diffText) {
         providerModels: report.models,
         truncated,
         usageByModel: report.models.length > 0 ? report.usageByModel : {},
-        testRepairs: report.testRepairs,
+        testRepairs: report.testRepairs.map((test) => ({
+          ...test,
+          runner_config_error: runnerConfigByTest.get(test.id) ?? null
+        })),
         generationAttempts: report.generationAttempts,
         retryCount: report.retryCount,
         usage: report.usage,
@@ -2813,6 +2974,10 @@ async function runCommand(command, options, root, diffText) {
             `${runReport.collectionErrors.length} collection error(s)
 `
           );
+        }
+        if (runnerConfigErrors > 0) {
+          process.stdout.write(`${runnerConfigErrors} runner config error(s)
+`);
         }
         if (options.noMutate) {
           process.stdout.write("mutation stage skipped (--no-mutate)\n");

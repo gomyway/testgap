@@ -205,3 +205,96 @@ describe("runTests", () => {
     60_000,
   );
 });
+
+describe("target package vitest config", () => {
+  const NESTED_TEST = [
+    'import { expect, it } from "vitest";',
+    'import { add } from "../src/math.js";',
+    "",
+    'it("adds", () => {',
+    "  expect(add(1, 2)).toBe(3);",
+    "});",
+    "",
+  ].join("\n");
+
+  it(
+    "loads a nested package's config that imports its own package from the workspace root node_modules",
+    () => {
+      const root = makeRoot({
+        "packages/demo/package.json": JSON.stringify({
+          name: "@scope/demo",
+          type: "module",
+          exports: { "./vitest-preset": "./vitest-preset.mjs" },
+        }),
+        "packages/demo/vitest-preset.mjs":
+          'export default { test: { environment: "node" } };\n',
+        "packages/demo/vitest.config.mjs": [
+          'import { defineConfig, mergeConfig } from "vitest/config";',
+          'import preset from "@scope/demo/vitest-preset";',
+          "export default mergeConfig(preset, defineConfig({}));",
+          "",
+        ].join("\n"),
+        "packages/demo/src/math.ts": MATH_MODULE,
+        "packages/demo/.testgap/add.testgap.test.ts": NESTED_TEST,
+      });
+
+      const report = runTests(
+        root,
+        ["packages/demo/.testgap/add.testgap.test.ts"],
+        { allowUnsandboxed: true },
+      );
+
+      expect(report.runnerConfigError).toBeNull();
+      expect(report.passed).toBe(1);
+      expect(report.failed).toBe(0);
+      expect(report.ok).toBe(true);
+    },
+    60_000,
+  );
+
+  it(
+    "records runner_config_error instead of a head test failure when the target config cannot load",
+    async () => {
+      const { extractFunctions } = await import("../src/functions.js");
+      const { verifyGeneratedTests } = await import("../src/runner.js");
+      const root = makeRoot({
+        "packages/demo/package.json": JSON.stringify({
+          name: "@scope/demo",
+          type: "module",
+        }),
+        "packages/demo/vitest.config.mjs":
+          'import missing from "@scope/demo/does-not-exist";\nexport default missing;\n',
+        "packages/demo/src/math.ts": MATH_MODULE,
+        "packages/demo/.testgap/add.testgap.test.ts": NESTED_TEST,
+      });
+
+      const report = runTests(
+        root,
+        ["packages/demo/.testgap/add.testgap.test.ts"],
+        { allowUnsandboxed: true },
+      );
+
+      expect(report.runnerConfigError).toContain("runner_config_error");
+      expect(report.passed).toBe(0);
+      expect(report.failed).toBe(0);
+      expect(report.collectionErrors).toEqual([]);
+      expect(report.ok).toBe(false);
+
+      const [func] = extractFunctions("packages/demo/src/math.ts", MATH_MODULE);
+      const outcomes = verifyGeneratedTests(
+        root,
+        [
+          {
+            func: func as Parameters<typeof verifyGeneratedTests>[1][number]["func"],
+            testFile: "packages/demo/.testgap/add.testgap.test.ts",
+          },
+        ],
+        { allowUnsandboxed: true },
+      );
+      expect(outcomes[0]?.runnerConfigError).toContain("runner_config_error");
+      expect(outcomes[0]?.baselinePassed).toBe(false);
+      expect(outcomes[0]?.errors).toEqual([]);
+    },
+    60_000,
+  );
+});
