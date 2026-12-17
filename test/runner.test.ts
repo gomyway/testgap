@@ -1,7 +1,16 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { modulesDirectory } from "../src/deps.js";
 import {
   createWorkspace,
   DependencyInstallError,
@@ -105,6 +114,40 @@ describe("installProjectDependencies", () => {
       "no-package-json",
     );
     expect(spawned).toBe(false);
+  });
+
+  it("keeps TestGap's own node_modules intact while installing the workspace", () => {
+    const root = makeRoot({ "package.json": '{"name":"x","version":"1.0.0"}\n' });
+    const modules = modulesDirectory();
+    const before = readdirSync(modules).sort();
+    // A fake npm ci that clears the workspace's node_modules the way a real
+    // one does; through the old whole-directory symlink this emptied
+    // TestGap's own dependencies.
+    const fakeNpmCi: SpawnSyncLike = (_command, _args, options) => {
+      const nodeModules = join(options.cwd, "node_modules");
+      rmSync(nodeModules, { recursive: true, force: true });
+      mkdirSync(nodeModules, { recursive: true });
+      return { status: 0 };
+    };
+
+    const workspace = createWorkspace(root, fakeNpmCi);
+    try {
+      // TestGap's own install is unchanged and still complete.
+      expect(readdirSync(modules).sort()).toEqual(before);
+      expect(existsSync(join(modules, "vitest", "package.json"))).toBe(true);
+      expect(existsSync(join(modules, "typescript", "package.json"))).toBe(true);
+      // The workspace's node_modules is a real directory, and the tool's
+      // packages are linked into it individually, after the install.
+      expect(
+        lstatSync(join(workspace, "node_modules")).isSymbolicLink(),
+      ).toBe(false);
+      expect(existsSync(join(workspace, "node_modules", "vitest"))).toBe(true);
+      expect(
+        existsSync(join(workspace, "node_modules", "typescript")),
+      ).toBe(true);
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+    }
   });
 
   it("refuses to build a workspace whose dependencies cannot be installed", () => {

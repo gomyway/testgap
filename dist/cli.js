@@ -1718,7 +1718,6 @@ import { spawnSync as spawnSync3 } from "child_process";
 import {
   cpSync,
   existsSync as existsSync5,
-  lstatSync,
   mkdirSync as mkdirSync2,
   mkdtempSync as mkdtempSync3,
   readdirSync as readdirSync2,
@@ -2167,18 +2166,6 @@ function linkSelfPackage(workspace, packageRoot2) {
   if (typeof name !== "string" || name.length === 0) {
     return;
   }
-  const workspaceModules = join8(workspace, "node_modules");
-  if (existsSync5(workspaceModules) && lstatSync(workspaceModules).isSymbolicLink()) {
-    const shared = modulesDirectory();
-    rmSync4(workspaceModules, { force: true });
-    mkdirSync2(workspaceModules, { recursive: true });
-    for (const entry2 of readdirSync2(shared)) {
-      try {
-        symlinkSync(join8(shared, entry2), join8(workspaceModules, entry2));
-      } catch {
-      }
-    }
-  }
   const roots = /* @__PURE__ */ new Set([workspace, packageRoot2]);
   for (const base of roots) {
     const nodeModules = join8(base, "node_modules");
@@ -2266,7 +2253,9 @@ function installProjectDependencies(workspace, spawn = spawnSync3) {
   if (install.status !== 0) {
     return "failed";
   }
-  const nodeModules = join8(workspace, "node_modules");
+  return "installed";
+}
+function linkToolPackages(nodeModules) {
   for (const name of ["vitest", "typescript"]) {
     const target = join8(modulesDirectory(), name);
     if (!existsSync5(target)) {
@@ -2275,7 +2264,6 @@ function installProjectDependencies(workspace, spawn = spawnSync3) {
     rmSync4(join8(nodeModules, name), { recursive: true, force: true });
     symlinkSync(target, join8(nodeModules, name), "dir");
   }
-  return "installed";
 }
 function createWorkspace(root, spawn = spawnSync3) {
   const modules = modulesDirectory();
@@ -2287,11 +2275,15 @@ function createWorkspace(root, spawn = spawnSync3) {
     recursive: true,
     filter: (source) => !EXCLUDED_DIRECTORIES.has(basename2(source))
   });
-  symlinkSync(modules, join8(workspace, "node_modules"), "dir");
+  const nodeModules = join8(workspace, "node_modules");
+  if (!existsSync5(nodeModules)) {
+    mkdirSync2(nodeModules, { recursive: true });
+  }
   if (installProjectDependencies(workspace, spawn) === "failed") {
     rmSync4(workspace, { recursive: true, force: true });
     throw new DependencyInstallError();
   }
+  linkToolPackages(nodeModules);
   const targetConfig = findTargetConfig(workspace);
   if (targetConfig !== null) {
     linkSelfPackage(workspace, dirname5(targetConfig));

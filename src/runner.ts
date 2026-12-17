@@ -17,7 +17,6 @@ import { spawnSync } from "node:child_process";
 import {
   cpSync,
   existsSync,
-  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -266,22 +265,6 @@ function linkSelfPackage(workspace: string, packageRoot: string): void {
   if (typeof name !== "string" || name.length === 0) {
     return;
   }
-  // The workspace node_modules may be a shared symlink to the tool's own
-  // modules directory; replace it with a private directory of links so a
-  // self-link never writes into the shared tool install.
-  const workspaceModules = join(workspace, "node_modules");
-  if (existsSync(workspaceModules) && lstatSync(workspaceModules).isSymbolicLink()) {
-    const shared = modulesDirectory();
-    rmSync(workspaceModules, { force: true });
-    mkdirSync(workspaceModules, { recursive: true });
-    for (const entry of readdirSync(shared)) {
-      try {
-        symlinkSync(join(shared, entry), join(workspaceModules, entry));
-      } catch {
-        // best effort
-      }
-    }
-  }
   const roots = new Set<string>([workspace, packageRoot]);
   for (const base of roots) {
     const nodeModules = join(base, "node_modules");
@@ -367,9 +350,10 @@ export type SpawnSyncLike = (
  * config package), for their type declarations and at test runtime. The
  * install never runs lifecycle scripts, and it passes --engine-strict=false
  * (and npm_config_engine_strict=false) so a repository's .npmrc engine pins
- * cannot block the install on this Node version. When it succeeds, links to
- * the tool's own Vitest are restored so generated tests keep resolving
- * `vitest`.
+ * cannot block the install on this Node version. It only installs: the
+ * workspace's `node_modules` is a real directory, never a symlink, so the
+ * install can never write through a link into TestGap's own dependencies;
+ * the tool's packages are linked separately once any install has finished.
  */
 export function installProjectDependencies(
   workspace: string,
@@ -412,7 +396,18 @@ export function installProjectDependencies(
   if (install.status !== 0) {
     return "failed";
   }
-  const nodeModules = join(workspace, "node_modules");
+  return "installed";
+}
+
+/**
+ * Links the tool's own Vitest and TypeScript into the workspace's
+ * `node_modules`, one package at a time.
+ *
+ * This runs only after any install has finished, and each link points at a
+ * package inside TestGap's own install, so no install can write through a
+ * link. The workspace's `node_modules` itself is always a real directory.
+ */
+function linkToolPackages(nodeModules: string): void {
   for (const name of ["vitest", "typescript"]) {
     const target = join(modulesDirectory(), name);
     if (!existsSync(target)) {
@@ -421,13 +416,18 @@ export function installProjectDependencies(
     rmSync(join(nodeModules, name), { recursive: true, force: true });
     symlinkSync(target, join(nodeModules, name), "dir");
   }
-  return "installed";
 }
 
 /**
- * Copies the analysed tree into a fresh throwaway workspace and links the
- * tool's own `node_modules` into it, so Vitest and the test imports resolve
+ * Copies the analysed tree into a fresh throwaway workspace and installs the
+ * project's own dependencies into it, so Vitest and the test imports resolve
  * without touching the original tree.
+ *
+ * The workspace's `node_modules` is a real directory, never a symlink: a
+ * whole-directory link would let the project's install write through it and
+ * empty TestGap's own dependencies. The project's install runs first, into
+ * that real directory; only after it has finished are TestGap's vitest and
+ * typescript linked in as individual packages.
  */
 export function createWorkspace(
   root: string,
@@ -442,12 +442,16 @@ export function createWorkspace(
     recursive: true,
     filter: (source) => !EXCLUDED_DIRECTORIES.has(basename(source)),
   });
-  symlinkSync(modules, join(workspace, "node_modules"), "dir");
+  const nodeModules = join(workspace, "node_modules");
+  if (!existsSync(nodeModules)) {
+    mkdirSync(nodeModules, { recursive: true });
+  }
   if (installProjectDependencies(workspace, spawn) === "failed") {
     // Never generate tests into a broken workspace.
     rmSync(workspace, { recursive: true, force: true });
     throw new DependencyInstallError();
   }
+  linkToolPackages(nodeModules);
   const targetConfig = findTargetConfig(workspace);
   if (targetConfig !== null) {
     linkSelfPackage(workspace, dirname(targetConfig));
