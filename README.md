@@ -279,11 +279,11 @@ when a model call errors or no tests are generated.
 
 ## Why TestGap
 
-- It finds the functions a diff changed that have no test, using the diff and the TypeScript syntax of the head tree ([`examples/real-diffs`](examples/real-diffs)).
-- It writes Vitest tests for those functions and type-checks them against the package's own configuration ([`examples/repair-runs`](examples/repair-runs)).
-- It keeps only tests that pass on the head commit and fail on a mutated copy of the function, so every kept test is shown to catch a real change ([`run-log.jsonl`](examples/real-diffs/ky-pr-867/live/run-log.jsonl), [`live/report.md`](examples/real-diffs/ky-pr-867/live/report.md)).
-- The run log records the provider-reported model and the outcome of each run ([`docs/run-log.md`](docs/run-log.md), [`run-log.jsonl`](examples/real-diffs/remeda-pr-1477/run-log.jsonl)).
-- Tests that fail on the unchanged head, survive every mutant, or keep a type error are dropped and reported ([`examples/real-diffs`](examples/real-diffs)).
+- It finds the functions a diff changed that have no test that imports and calls them ([`docs/business-value.md`](docs/business-value.md)).
+- It writes Vitest tests for those functions and type-checks them against the project's own tsconfig ([the is record](examples/real-diffs/is-pr-207/README.md)).
+- It keeps only tests that pass on head and catch a mutant, so every kept test is shown to catch a real change ([the live report](examples/real-diffs/ky-pr-867/live/report.md), [its run log](examples/real-diffs/ky-pr-867/live/run-log.jsonl)).
+- The run log records the model the provider reported and the outcome of each run ([the run-log reference](docs/run-log.md), [a committed run log](examples/real-diffs/remeda-pr-1477/run-log.jsonl)).
+- A generated test that survives its mutant is dropped rather than kept ([the mocked ky record](examples/real-diffs/ky-pr-867/README.md)).
 
 ## How it was built
 
