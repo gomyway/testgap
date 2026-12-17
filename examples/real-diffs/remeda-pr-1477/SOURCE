@@ -1,0 +1,10 @@
+repo: remeda/remeda
+pr: 1477
+title: fix(countBy, difference, dropFirstBy, rankBy, sortedX, takeFirstBy): minor edge-case fixes
+url: https://github.com/remeda/remeda/pull/1477
+license: MIT
+base: 9f017be6af61e055f8735bd7b9416a54d821b061
+head: 362dd05d3bfbe73f40a49cf4891178f9ca846dfd
+merged: squash merge commit = head; base = its single parent
+ts_source_changed_lines: 136
+root: packages/remeda (diff taken with --relative=packages/remeda)

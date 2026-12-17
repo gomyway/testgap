@@ -1,0 +1,10 @@
+repo: remeda/remeda
+pr: 1478
+title: fix(dropFirstBy, dropLast, dropWhile, takeWhile): support lazy evaluation
+url: https://github.com/remeda/remeda/pull/1478
+license: MIT
+base: 362dd05d3bfbe73f40a49cf4891178f9ca846dfd
+head: 4d8c7e921954891a27f37b257038bcb74c26add9
+merged: squash merge commit = head; base = its single parent
+ts_source_changed_lines: 190
+root: packages/remeda (diff taken with --relative=packages/remeda)
