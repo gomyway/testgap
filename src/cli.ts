@@ -681,10 +681,14 @@ async function runCommand(
           (count, test) => count + test.repair_attempts,
           0,
         );
+        const repairPasses = report.testRepairs.reduce(
+          (count, test) => count + test.repair_passes,
+          0,
+        );
         const repaired = report.testRepairs.filter((test) => test.repaired).length;
         const repairSummary =
           repairAttempts > 0
-            ? `, ${repairAttempts} repair attempted, ${repaired} repaired`
+            ? `, ${repairAttempts} repair attempted, ${repairPasses} repair pass${repairPasses === 1 ? "" : "es"}, ${repaired} repaired`
             : "";
         const baselineSummary =
           failedBaseline > 0 ? `, ${failedBaseline} failed baseline` : "";

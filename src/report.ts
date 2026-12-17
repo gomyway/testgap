@@ -33,8 +33,10 @@ export interface ReportSummary {
   readonly verified: number;
   readonly dropped: number;
   readonly failedBaseline: number;
-  /** Tests for which the type-error repair pass ran. */
+  /** Tests for which a type-error repair pass ran. */
   readonly repairAttempts: number;
+  /** Total repair passes run across all tests (at most 2 per test). */
+  readonly repairPasses: number;
   /** Tests whose repaired version passed the TypeScript check. */
   readonly repaired: number;
   readonly mocked: boolean;
@@ -169,6 +171,10 @@ export function buildReportData(facts: ReportFacts): ReportData {
     (sum, test) => sum + test.repair_attempts,
     0,
   );
+  const repairPasses = facts.testRepairs.reduce(
+    (sum, test) => sum + test.repair_passes,
+    0,
+  );
   const repaired = facts.testRepairs.filter((test) => test.repaired).length;
   return {
     summary: {
@@ -178,6 +184,7 @@ export function buildReportData(facts: ReportFacts): ReportData {
       dropped: facts.dropped,
       failedBaseline: facts.failedBaseline,
       repairAttempts,
+      repairPasses,
       repaired,
       mocked: facts.mocked,
     },
@@ -229,6 +236,9 @@ export function summaryLine(summary: ReportSummary): string {
   }
   if (summary.repairAttempts > 0) {
     parts.push(`${summary.repairAttempts} repair attempted`);
+    parts.push(
+      `${summary.repairPasses} repair pass${summary.repairPasses === 1 ? "" : "es"}`,
+    );
     parts.push(`${summary.repaired} repaired`);
   }
   const line = parts.join(", ");
@@ -307,6 +317,7 @@ export function renderMarkdown(data: ReportData): string {
   lines.push(`- tokens: ${data.usage.totalTokens}`);
   if (data.summary.repairAttempts > 0) {
     lines.push(`- repair attempts: ${data.summary.repairAttempts}`);
+    lines.push(`- repair passes: ${data.summary.repairPasses}`);
     lines.push(`- repaired: ${data.summary.repaired}`);
   }
   lines.push(costLine(data));

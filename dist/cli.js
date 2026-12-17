@@ -696,7 +696,7 @@ function analyzeUsage(root, functions) {
 }
 
 // src/generate.ts
-var MAX_ATTEMPTS = 2;
+var MAX_ATTEMPTS = 3;
 var SAMPLE_MAX_LINES = 60;
 function toPosix2(path) {
   return path.split(sep2).join("/");
@@ -1174,9 +1174,11 @@ async function generateTests(root, functions, options = {}) {
     let modelFailed = false;
     let repairAttempted = false;
     let repaired = false;
+    let repairPasses = 0;
     for (let attempt = 1; attempt <= MAX_ATTEMPTS && !done; attempt += 1) {
       if (attempt > 1) {
         repairAttempted = true;
+        repairPasses = attempt - 1;
       }
       let answer;
       try {
@@ -1255,27 +1257,33 @@ async function generateTests(root, functions, options = {}) {
           path: testPath,
           attempts: attempt,
           repairAttempts: attempt > 1 ? 1 : 0,
+          repairPasses: attempt - 1,
           repaired
         });
         done = true;
         continue;
       }
       if (attempt < MAX_ATTEMPTS) {
-        const declarations = collectRepairDeclarations(
-          root,
-          testPath,
-          source,
-          lastErrors
-        );
-        messages = [
-          ...messages,
-          ...buildRepairPrompt(func, source, lastErrors, declarations)
-        ];
+        if (attempt === 1) {
+          const declarations = collectRepairDeclarations(
+            root,
+            testPath,
+            source,
+            lastErrors
+          );
+          messages = [
+            ...messages,
+            ...buildRepairPrompt(func, source, lastErrors, declarations)
+          ];
+        } else {
+          messages = buildRepairPrompt(func, source, lastErrors, "");
+        }
       }
     }
     testRepairs.push({
       id: func.id,
       repair_attempts: repairAttempted ? 1 : 0,
+      repair_passes: repairPasses,
       repaired
     });
     if (!done) {
@@ -1401,6 +1409,7 @@ function buildRunLogEntry(source, functionsMapped) {
   const tests = source.testRepairs.map((test) => ({
     id: test.id,
     repair_attempts: test.repair_attempts,
+    repair_passes: test.repair_passes,
     repaired: test.repaired
   }));
   return {
@@ -1418,6 +1427,7 @@ function buildRunLogEntry(source, functionsMapped) {
     truncated: source.truncated,
     tests,
     repairAttempts: tests.reduce((sum, test) => sum + test.repair_attempts, 0),
+    repairPasses: tests.reduce((sum, test) => sum + test.repair_passes, 0),
     repaired: tests.filter((test) => test.repaired).length,
     retry_count: source.retryCount ?? 0,
     attempts: (source.attempts ?? []).map((attempt) => ({
@@ -1464,6 +1474,10 @@ function buildReportData(facts) {
     (sum, test) => sum + test.repair_attempts,
     0
   );
+  const repairPasses = facts.testRepairs.reduce(
+    (sum, test) => sum + test.repair_passes,
+    0
+  );
   const repaired = facts.testRepairs.filter((test) => test.repaired).length;
   return {
     summary: {
@@ -1473,6 +1487,7 @@ function buildReportData(facts) {
       dropped: facts.dropped,
       failedBaseline: facts.failedBaseline,
       repairAttempts,
+      repairPasses,
       repaired,
       mocked: facts.mocked
     },
@@ -1518,6 +1533,9 @@ function summaryLine(summary) {
   }
   if (summary.repairAttempts > 0) {
     parts.push(`${summary.repairAttempts} repair attempted`);
+    parts.push(
+      `${summary.repairPasses} repair pass${summary.repairPasses === 1 ? "" : "es"}`
+    );
     parts.push(`${summary.repaired} repaired`);
   }
   const line = parts.join(", ");
@@ -1584,6 +1602,7 @@ function renderMarkdown(data) {
   lines.push(`- tokens: ${data.usage.totalTokens}`);
   if (data.summary.repairAttempts > 0) {
     lines.push(`- repair attempts: ${data.summary.repairAttempts}`);
+    lines.push(`- repair passes: ${data.summary.repairPasses}`);
     lines.push(`- repaired: ${data.summary.repaired}`);
   }
   lines.push(costLine(data));
@@ -2777,8 +2796,12 @@ async function runCommand(command, options, root, diffText) {
           (count, test) => count + test.repair_attempts,
           0
         );
+        const repairPasses = report.testRepairs.reduce(
+          (count, test) => count + test.repair_passes,
+          0
+        );
         const repaired = report.testRepairs.filter((test) => test.repaired).length;
-        const repairSummary = repairAttempts > 0 ? `, ${repairAttempts} repair attempted, ${repaired} repaired` : "";
+        const repairSummary = repairAttempts > 0 ? `, ${repairAttempts} repair attempted, ${repairPasses} repair pass${repairPasses === 1 ? "" : "es"}, ${repaired} repaired` : "";
         const baselineSummary = failedBaseline > 0 ? `, ${failedBaseline} failed baseline` : "";
         process.stdout.write(
           options.noMutate ? `${headSummary}${repairSummary}${suffix}

@@ -27,8 +27,10 @@ export interface RunLogAttempt {
 export interface RunLogTest {
   /** Function id of the generated test. */
   readonly id: string;
-  /** 1 when the type-error repair pass ran for this test, else 0. */
+  /** 1 when a type-error repair pass ran for this test, else 0. */
   readonly repair_attempts: number;
+  /** How many repair passes ran for this test (0, 1 or 2). */
+  readonly repair_passes: number;
   /** True when the repaired test passed the TypeScript check. */
   readonly repaired: boolean;
 }
@@ -84,10 +86,12 @@ export interface RunLogEntry {
   readonly mutationScore: number | null;
   readonly droppedTests: number;
   readonly truncated: number;
-  /** Per-test repair records: `repair_attempts` (0 or 1) and `repaired`. */
+  /** Per-test repair records: `repair_attempts`, `repair_passes`, `repaired`. */
   readonly tests: readonly RunLogTest[];
-  /** Tests for which the type-error repair pass ran. */
+  /** Tests for which a type-error repair pass ran. */
   readonly repairAttempts: number;
+  /** Total repair passes run across all tests (at most 2 per test). */
+  readonly repairPasses: number;
   /** Tests whose repaired version passed the TypeScript check. */
   readonly repaired: number;
   /** Retries inside generation calls; all attempts count as one generation. */
@@ -119,6 +123,7 @@ export function buildRunLogEntry(
   const tests = source.testRepairs.map((test) => ({
     id: test.id,
     repair_attempts: test.repair_attempts,
+    repair_passes: test.repair_passes,
     repaired: test.repaired,
   }));
   return {
@@ -136,6 +141,7 @@ export function buildRunLogEntry(
     truncated: source.truncated,
     tests,
     repairAttempts: tests.reduce((sum, test) => sum + test.repair_attempts, 0),
+    repairPasses: tests.reduce((sum, test) => sum + test.repair_passes, 0),
     repaired: tests.filter((test) => test.repaired).length,
     retry_count: source.retryCount ?? 0,
     attempts: (source.attempts ?? []).map((attempt) => ({

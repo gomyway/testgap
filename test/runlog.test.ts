@@ -91,25 +91,27 @@ describe("buildRunLogEntry", () => {
       {
         ...BASE,
         testRepairs: [
-          { id: "src/a.ts#a", repair_attempts: 1, repaired: true },
-          { id: "src/b.ts#b", repair_attempts: 0, repaired: false },
+          { id: "src/a.ts#a", repair_attempts: 1, repair_passes: 2, repaired: true },
+          { id: "src/b.ts#b", repair_attempts: 0, repair_passes: 0, repaired: false },
         ],
       },
       2,
     );
 
     expect(entry.tests).toEqual([
-      { id: "src/a.ts#a", repair_attempts: 1, repaired: true },
-      { id: "src/b.ts#b", repair_attempts: 0, repaired: false },
+      { id: "src/a.ts#a", repair_attempts: 1, repair_passes: 2, repaired: true },
+      { id: "src/b.ts#b", repair_attempts: 0, repair_passes: 0, repaired: false },
     ]);
     expect(entry.repairAttempts).toBe(1);
+    expect(entry.repairPasses).toBe(2);
     expect(entry.repaired).toBe(1);
     expect(JSON.parse(runLogLine(entry))).toMatchObject({
       tests: [
-        { id: "src/a.ts#a", repair_attempts: 1, repaired: true },
-        { id: "src/b.ts#b", repair_attempts: 0, repaired: false },
+        { id: "src/a.ts#a", repair_attempts: 1, repair_passes: 2, repaired: true },
+        { id: "src/b.ts#b", repair_attempts: 0, repair_passes: 0, repaired: false },
       ],
       repairAttempts: 1,
+      repairPasses: 2,
       repaired: 1,
     });
   });

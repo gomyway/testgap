@@ -199,7 +199,9 @@ describe("cli run repair", () => {
       ]);
 
       expect(code).toBe(0);
-      expect(stdout()).toContain("1 repair attempted, 1 repaired");
+      expect(stdout()).toContain(
+        "1 repair attempted, 1 repair pass, 1 repaired",
+      );
       expect(stdout()).toContain("1 verified");
       const logLine = stdout()
         .split("\n")

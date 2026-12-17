@@ -71,6 +71,9 @@ function summaryLine(summary) {
   }
   if (summary.repairAttempts > 0) {
     parts.push(`${summary.repairAttempts} repair attempted`);
+    parts.push(
+      `${summary.repairPasses} repair pass${summary.repairPasses === 1 ? "" : "es"}`
+    );
     parts.push(`${summary.repaired} repaired`);
   }
   const line = parts.join(", ");
@@ -137,6 +140,7 @@ function renderMarkdown(data) {
   lines.push(`- tokens: ${data.usage.totalTokens}`);
   if (data.summary.repairAttempts > 0) {
     lines.push(`- repair attempts: ${data.summary.repairAttempts}`);
+    lines.push(`- repair passes: ${data.summary.repairPasses}`);
     lines.push(`- repaired: ${data.summary.repaired}`);
   }
   lines.push(costLine(data));

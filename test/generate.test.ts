@@ -401,13 +401,89 @@ describe("generateTests", () => {
       expect(report.generated[0]?.repairAttempts).toBe(1);
       expect(report.generated[0]?.repaired).toBe(true);
       expect(report.testRepairs).toEqual([
-        { id: "src/alpha.ts#add", repair_attempts: 1, repaired: true },
+        { id: "src/alpha.ts#add", repair_attempts: 1, repair_passes: 1, repaired: true },
       ]);
       const repairPrompt = prompts[1] ?? "";
       expect(repairPrompt).toContain("did not type-check");
       expect(repairPrompt).toContain("Compiler output");
       expect(repairPrompt).toMatch(/TS\d+/);
       expect(repairPrompt).toContain("Fix the type errors above");
+    },
+    60_000,
+  );
+
+  it(
+    "keeps a test fixed on the second repair pass and drops one still broken after two",
+    async () => {
+      const source =
+        "export function add(a: number, b: number): number {\n  return a + b;\n}\n";
+      const root = makeRoot({ "src/alpha.ts": source });
+      const [first] = extractFunctions("src/alpha.ts", source);
+      expect(first).toBeDefined();
+      const add = first as ChangedFunction;
+
+      const prompts: string[] = [];
+      const chat = mockChat((call, prompt) => {
+        prompts.push(prompt);
+        if (call === 1) {
+          return validTestFor(add.name, "../src/alpha.js").replace(
+            "expect(typeof add).toBe(\"function\");",
+            "const broken: number = \"not a number\";",
+          );
+        }
+        if (call === 2) {
+          return validTestFor(add.name, "../src/alpha.js").replace(
+            "expect(typeof add).toBe(\"function\");",
+            "const stillBroken: number = \"still not a number\";",
+          );
+        }
+        return validTestFor(add.name, "../src/alpha.js");
+      });
+
+      const report = await generateTests(root, [add], { chat });
+
+      expect(report.failures).toEqual([]);
+      expect(report.generated[0]?.attempts).toBe(3);
+      expect(report.generated[0]?.repairAttempts).toBe(1);
+      expect(report.generated[0]?.repairPasses).toBe(2);
+      expect(report.generated[0]?.repaired).toBe(true);
+      expect(report.testRepairs).toEqual([
+        { id: "src/alpha.ts#add", repair_attempts: 1, repair_passes: 2, repaired: true },
+      ]);
+      // The second pass sends only the remaining diagnostics and the current
+      // test text, not the original module prompt.
+      const secondPassPrompt = prompts[2] ?? "";
+      expect(secondPassPrompt).toContain("did not type-check");
+      expect(secondPassPrompt).toMatch(/TS\d+/);
+      expect(secondPassPrompt).toContain("stillBroken");
+      expect(secondPassPrompt).not.toContain("Module \`src/alpha.ts\`");
+      expect(secondPassPrompt).not.toContain("Style sample");
+    },
+    60_000,
+  );
+
+  it(
+    "drops a test that is still broken after two repair passes",
+    async () => {
+      const source =
+        "export function add(a: number, b: number): number {\n  return a + b;\n}\n";
+      const root = makeRoot({ "src/alpha.ts": source });
+      const [func] = extractFunctions("src/alpha.ts", source);
+      expect(func).toBeDefined();
+
+      const chat = mockChat(
+        () => 'export const broken: number = "nope";\n',
+      );
+
+      const report = await generateTests(root, [func as ChangedFunction], {
+        chat,
+      });
+
+      expect(report.generated).toEqual([]);
+      expect(report.failures[0]?.reason).toBe("compile");
+      expect(report.testRepairs).toEqual([
+        { id: "src/alpha.ts#add", repair_attempts: 1, repair_passes: 2, repaired: false },
+      ]);
     },
     60_000,
   );
@@ -456,7 +532,7 @@ describe("generateTests", () => {
       expect(report.generated[0]?.repairAttempts).toBe(1);
       expect(report.generated[0]?.repaired).toBe(true);
       expect(report.testRepairs).toEqual([
-        { id: "src/module.ts#readRetry", repair_attempts: 1, repaired: true },
+        { id: "src/module.ts#readRetry", repair_attempts: 1, repair_passes: 1, repaired: true },
       ]);
       const repairPrompt = prompts[1] ?? "";
       expect(repairPrompt).toContain("TS2322");

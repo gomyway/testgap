@@ -6,10 +6,11 @@
  * (so generated tests stop failing on imported types), one existing test as a
  * style sample and the import specifier the generated file must use. The model output is stripped of
  * markdown fences, written under `.testgap/` and type-checked with
- * `tsc --noEmit`; one repair pass feeds the compiler errors and the
- * declarations of the types they name back to the same model. Files that
- * still fail are removed and reported. Every test records whether the repair
- * pass ran and whether the repaired version type-checked.
+ * `tsc --noEmit`; up to two repair passes feed the compiler errors (the first
+ * also the declarations of the types they name) back to the same model. Files
+ * that still fail are removed and reported. Every test records whether a
+ * repair pass ran, how many passed ran, and whether the repaired version
+ * type-checked.
  */
 
 import {
@@ -47,8 +48,10 @@ export interface GeneratedTest {
   /** Path of the written file, relative to the analysed root. */
   readonly path: string;
   readonly attempts: number;
-  /** 1 when the type-error repair pass produced this file, else 0. */
+  /** 1 when a repair pass produced this file, else 0. */
   readonly repairAttempts: number;
+  /** How many repair passes ran for this test (0, 1 or 2). */
+  readonly repairPasses: number;
   /** True when the repaired test passed the TypeScript check. */
   readonly repaired: boolean;
 }
@@ -82,7 +85,7 @@ export interface GenerateReport {
   readonly durationMs: number;
 }
 
-const MAX_ATTEMPTS = 2;
+const MAX_ATTEMPTS = 3;
 const SAMPLE_MAX_LINES = 60;
 
 function toPosix(path: string): string {
@@ -764,10 +767,12 @@ export async function generateTests(
     let modelFailed = false;
     let repairAttempted = false;
     let repaired = false;
+    let repairPasses = 0;
     for (let attempt = 1; attempt <= MAX_ATTEMPTS && !done; attempt += 1) {
       if (attempt > 1) {
-        // Exactly one repair pass per test; never a loop.
+        // At most two repair passes per test; never an unbounded loop.
         repairAttempted = true;
+        repairPasses = attempt - 1;
       }
       let answer: LlmResult;
       try {
@@ -854,27 +859,35 @@ export async function generateTests(
           path: testPath,
           attempts: attempt,
           repairAttempts: attempt > 1 ? 1 : 0,
+          repairPasses: attempt - 1,
           repaired,
         });
         done = true;
         continue;
       }
       if (attempt < MAX_ATTEMPTS) {
-        const declarations = collectRepairDeclarations(
-          root,
-          testPath,
-          source,
-          lastErrors,
-        );
-        messages = [
-          ...messages,
-          ...buildRepairPrompt(func, source, lastErrors, declarations),
-        ];
+        if (attempt === 1) {
+          const declarations = collectRepairDeclarations(
+            root,
+            testPath,
+            source,
+            lastErrors,
+          );
+          messages = [
+            ...messages,
+            ...buildRepairPrompt(func, source, lastErrors, declarations),
+          ];
+        } else {
+          // Second and last pass: send only the remaining diagnostics and
+          // the current test text, not the whole transcript again.
+          messages = buildRepairPrompt(func, source, lastErrors, "");
+        }
       }
     }
     testRepairs.push({
       id: func.id,
       repair_attempts: repairAttempted ? 1 : 0,
+      repair_passes: repairPasses,
       repaired,
     });
 
