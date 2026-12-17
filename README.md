@@ -277,6 +277,14 @@ The run reports are written from the public comments; the publish step's saved
 run logs were not available here. Live runs take an explicit model and fail
 when a model call errors or no tests are generated.
 
+## Why TestGap
+
+- It finds the functions a diff changed that have no test, using the diff and the TypeScript syntax of the head tree ([`examples/real-diffs`](examples/real-diffs)).
+- It writes Vitest tests for those functions and type-checks them against the package's own configuration ([`examples/repair-runs`](examples/repair-runs)).
+- It keeps only tests that pass on the head commit and fail on a mutated copy of the function, so every kept test is shown to catch a real change ([`run-log.jsonl`](examples/real-diffs/ky-pr-867/live/run-log.jsonl), [`live/report.md`](examples/real-diffs/ky-pr-867/live/report.md)).
+- The run log records the provider-reported model and the outcome of each run ([`docs/run-log.md`](docs/run-log.md), [`run-log.jsonl`](examples/real-diffs/remeda-pr-1477/run-log.jsonl)).
+- Tests that fail on the unchanged head, survive every mutant, or keep a type error are dropped and reported ([`examples/real-diffs`](examples/real-diffs)).
+
 ## How it was built
 
 Builder and track: solo builder, Startup track; built with Claude Code through Fireworks Nexus (`nexus claude`), Nexus Auto, open-weight models only.
