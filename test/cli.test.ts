@@ -666,7 +666,7 @@ describe("cli run", () => {
         "stop",
       ]);
       expect(stderr()).toContain(
-        "max_tokens=8192 raised to 32768 and low reasoning effort",
+        "retrying once with max_tokens=32768 (already at the cap) and low reasoning effort",
       );
     },
     120_000,

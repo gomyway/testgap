@@ -813,6 +813,7 @@ export async function generateTests(
           messages,
           maxTokens: options.maxTokens ?? maxTokens(),
           temperature: 0,
+          reasoningEffort: "low",
           ...(options.model === undefined ? {} : { model: options.model }),
           ...(deadline === undefined ? {} : { deadlineMs: deadline }),
         });

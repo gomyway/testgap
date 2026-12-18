@@ -53,10 +53,11 @@ export function maxOldSpaceMb(): number {
 /**
  * Default output budget for one generation call.
  *
- * Routed models can spend part of the budget on reasoning tokens, so the
- * budget is generous enough for the test file itself plus that overhead.
+ * Generation starts at low reasoning effort with this larger answer budget
+ * from the first attempt, so an answer stops ending at finish_reason length
+ * inside the per-function time budget.
  */
-export const DEFAULT_MAX_TOKENS = 8192;
+export const DEFAULT_MAX_TOKENS = 32_768;
 
 /**
  * Default wall-clock budget, in milliseconds, for generating one function's

@@ -336,6 +336,38 @@ describe("chatComplete", () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
+  it("sends low reasoning effort and the larger budget on the first request", async () => {
+    const bodies: { max_tokens: number; reasoning_effort?: string }[] = [];
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      bodies.push(
+        JSON.parse(String(init?.body ?? "{}")) as {
+          max_tokens: number;
+          reasoning_effort?: string;
+        },
+      );
+      return jsonResponse({
+        model: RESPONSE_BODY.model,
+        choices: [
+          { message: { role: "assistant", content: "pong" }, finish_reason: "stop" },
+        ],
+        usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+      });
+    });
+
+    const result = await chatComplete({
+      messages,
+      maxTokens: 32_768,
+      reasoningEffort: "low",
+      fetchImpl: asFetch(fetchMock),
+      sleep: async () => {},
+    });
+
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]?.reasoning_effort).toBe("low");
+    expect(bodies[0]?.max_tokens).toBe(32_768);
+    expect(result.finishReason).toBe("stop");
+  });
+
   it("does not retry a 400", async () => {
     const fetchMock = vi.fn(async () => jsonResponse({ error: "bad" }, 400));
 

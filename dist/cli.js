@@ -376,7 +376,7 @@ function maxOldSpaceMb() {
   const configured = Number(process.env["TESTGAP_MAX_OLD_SPACE_MB"]);
   return Number.isInteger(configured) && configured > 0 ? configured : DEFAULT_MAX_OLD_SPACE_MB;
 }
-var DEFAULT_MAX_TOKENS = 8192;
+var DEFAULT_MAX_TOKENS = 32768;
 var DEFAULT_FUNCTION_BUDGET_MS = 9e4;
 function functionBudgetMs() {
   const configured = Number(process.env["TESTGAP_FUNCTION_BUDGET_MS"]);
@@ -486,10 +486,10 @@ async function chatComplete(options) {
       messages: options.messages,
       max_tokens: currentMaxTokens,
       temperature: options.temperature ?? 0,
-      // The cut-off retry sends the answer budget to the cap and asks the
-      // model to spend less of it on reasoning, so more of it is left for
-      // the test file itself.
-      ...lowEffortRetried ? { reasoning_effort: "low" } : {}
+      // Generation asks for low reasoning effort from the first request so
+      // more of the answer budget is left for the test file itself; the
+      // cut-off retry keeps low effort as well.
+      ...lowEffortRetried ? { reasoning_effort: "low" } : options.reasoningEffort !== void 0 ? { reasoning_effort: options.reasoningEffort } : {}
     });
     let response;
     try {
@@ -563,13 +563,14 @@ async function chatComplete(options) {
               );
             }
             lowEffortRetried = true;
+            const budgetNote = canRaise ? `max_tokens=${currentMaxTokens} raised to ${raised}` : `max_tokens=${currentMaxTokens} (already at the cap)`;
             if (cutOff) {
               log(
-                `model answer cut off at the token budget (finish_reason: length); retrying once with max_tokens=${currentMaxTokens} raised to ${raised} and low reasoning effort`
+                `model answer cut off at the token budget (finish_reason: length); retrying once with ${budgetNote} and low reasoning effort`
               );
             } else {
               log(
-                `model returned an empty answer (finish_reason: ${finishReason ?? "none"}); retrying once with max_tokens=${currentMaxTokens} raised to ${raised} and low reasoning effort`
+                `model returned an empty answer (finish_reason: ${finishReason ?? "none"}); retrying once with ${budgetNote} and low reasoning effort`
               );
             }
             currentMaxTokens = raised;
@@ -1325,6 +1326,7 @@ async function generateTests(root, functions, options = {}) {
           messages,
           maxTokens: options.maxTokens ?? maxTokens(),
           temperature: 0,
+          reasoningEffort: "low",
           ...options.model === void 0 ? {} : { model: options.model },
           ...deadline === void 0 ? {} : { deadlineMs: deadline }
         });

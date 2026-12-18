@@ -743,6 +743,34 @@ describe("generateTests", () => {
   );
 });
 
+describe("generation request defaults", () => {
+  it("starts the first request at low reasoning effort with the larger budget", async () => {
+    const source =
+      "export function add(a: number, b: number): number {\n  return a + b;\n}\n";
+    const root = makeRoot({ "src/alpha.ts": source });
+    const [func] = extractFunctions("src/alpha.ts", source);
+    expect(func).toBeDefined();
+    const calls: ChatOptions[] = [];
+    const chat = async (options: ChatOptions): Promise<LlmResult> => {
+      calls.push(options);
+      return {
+        text: validTestFor("add", "../src/alpha.js"),
+        model: "mock-model",
+        usage: { promptTokens: 1, completionTokens: 1, reasoningTokens: 0, totalTokens: 2 },
+        ms: 0,
+        finishReason: "stop",
+      };
+    };
+
+    const report = await generateTests(root, [func as ChangedFunction], { chat });
+
+    expect(report.failures).toEqual([]);
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls[0]?.reasoningEffort).toBe("low");
+    expect(calls[0]?.maxTokens).toBe(32_768);
+  });
+});
+
 describe("per-function time budget", () => {
   it("skips a function once its budget is spent and records the budget reason", async () => {
     const source =

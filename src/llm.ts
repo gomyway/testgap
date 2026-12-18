@@ -70,6 +70,11 @@ export interface ChatOptions {
    */
   readonly allowEmptyText?: boolean;
   /**
+   * Reasoning effort sent with the first request (for example "low"), so the
+   * model spends less of the answer budget on reasoning from the start.
+   */
+  readonly reasoningEffort?: string;
+  /**
    * Absolute wall-clock deadline, in epoch milliseconds, for this call
    * (including its retries). Once reached, the call stops and throws a
    * `TimeBudgetError` instead of sending another request.
@@ -253,10 +258,14 @@ export async function chatComplete(options: ChatOptions): Promise<LlmResult> {
       messages: options.messages,
       max_tokens: currentMaxTokens,
       temperature: options.temperature ?? 0,
-      // The cut-off retry sends the answer budget to the cap and asks the
-      // model to spend less of it on reasoning, so more of it is left for
-      // the test file itself.
-      ...(lowEffortRetried ? { reasoning_effort: "low" } : {}),
+      // Generation asks for low reasoning effort from the first request so
+      // more of the answer budget is left for the test file itself; the
+      // cut-off retry keeps low effort as well.
+      ...(lowEffortRetried
+        ? { reasoning_effort: "low" }
+        : options.reasoningEffort !== undefined
+          ? { reasoning_effort: options.reasoningEffort }
+          : {}),
     });
     let response: Response;
     try {
@@ -345,15 +354,18 @@ export async function chatComplete(options: ChatOptions): Promise<LlmResult> {
               );
             }
             lowEffortRetried = true;
+            const budgetNote = canRaise
+              ? `max_tokens=${currentMaxTokens} raised to ${raised}`
+              : `max_tokens=${currentMaxTokens} (already at the cap)`;
             if (cutOff) {
               log(
-                `model answer cut off at the token budget (finish_reason: length); retrying once with max_tokens=${currentMaxTokens} raised to ${raised} and low reasoning effort`,
+                `model answer cut off at the token budget (finish_reason: length); retrying once with ${budgetNote} and low reasoning effort`,
               );
             } else {
               log(
                 `model returned an empty answer (finish_reason: ${
                   finishReason ?? "none"
-                }); retrying once with max_tokens=${currentMaxTokens} raised to ${raised} and low reasoning effort`,
+                }); retrying once with ${budgetNote} and low reasoning effort`,
               );
             }
             currentMaxTokens = raised;
