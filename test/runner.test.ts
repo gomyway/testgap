@@ -10,13 +10,14 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { modulesDirectory } from "../src/deps.js";
+import { modulesDirectory, vitestBin } from "../src/deps.js";
 import {
   createWorkspace,
   DependencyInstallError,
   installProjectDependencies,
   parseReport,
   runTests,
+  workspaceVitestBin,
   type SpawnSyncLike,
 } from "../src/runner.js";
 
@@ -60,6 +61,33 @@ const MIXED_TEST = [
   "});",
   "",
 ].join("\n");
+
+describe("workspaceVitestBin", () => {
+  it("uses the workspace node_modules/.bin/vitest and falls back to the bundled binary", () => {
+    const root = makeRoot({
+      "node_modules/.bin/vitest": "#!/usr/bin/env node\n",
+    });
+    const expected = join(root, "node_modules", ".bin", "vitest");
+
+    expect(workspaceVitestBin(root)).toBe(expected);
+
+    const empty = makeRoot({ "src/math.ts": MATH_MODULE });
+    expect(workspaceVitestBin(empty)).toBe(vitestBin());
+  });
+
+  it("prefers a nested target package's own vitest binary", () => {
+    const root = makeRoot({
+      "packages/demo/vitest.config.mjs": "export default {};\n",
+      "packages/demo/node_modules/.bin/vitest": "#!/usr/bin/env node\n",
+      "node_modules/.bin/vitest": "#!/usr/bin/env node\n",
+    });
+    const config = join(root, "packages/demo/vitest.config.mjs");
+
+    expect(workspaceVitestBin(root, config)).toBe(
+      join(root, "packages/demo/node_modules/.bin/vitest"),
+    );
+  });
+});
 
 describe("installProjectDependencies", () => {
   it("runs npm ci with --engine-strict=false and the env override", () => {

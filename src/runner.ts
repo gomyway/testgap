@@ -419,7 +419,8 @@ export function installProjectDependencies(
 
 /**
  * Links the tool's own Vitest and TypeScript into the workspace's
- * `node_modules`, one package at a time.
+ * `node_modules`, one package at a time, only when the target's own install
+ * did not provide them.
  *
  * This runs only after any install has finished, and each link points at a
  * package inside TestGap's own install, so no install can write through a
@@ -431,9 +432,39 @@ function linkToolPackages(nodeModules: string): void {
     if (!existsSync(target)) {
       continue;
     }
-    rmSync(join(nodeModules, name), { recursive: true, force: true });
-    symlinkSync(target, join(nodeModules, name), "dir");
+    const existing = join(nodeModules, name);
+    if (existsSync(existing)) {
+      // Keep the target repository's own installed package (and its
+      // node_modules/.bin/vitest); the bundled copy is only a fallback.
+      continue;
+    }
+    symlinkSync(target, existing, "dir");
   }
+}
+
+/**
+ * The Vitest executable to run generated tests with: the target workspace's
+ * own `node_modules/.bin/vitest` when present (preferring the nested target
+ * package's own install), else TestGap's bundled Vitest.
+ */
+export function workspaceVitestBin(
+  workspace: string,
+  targetConfig: string | null = null,
+): string {
+  const candidates: string[] = [];
+  if (targetConfig !== null) {
+    const packageRoot = dirname(targetConfig);
+    if (packageRoot !== workspace) {
+      candidates.push(join(packageRoot, "node_modules", ".bin", "vitest"));
+    }
+  }
+  candidates.push(join(workspace, "node_modules", ".bin", "vitest"));
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return vitestBin();
 }
 
 /**
@@ -497,7 +528,8 @@ export function runInWorkspace(
   options: RunOptions = {},
 ): RunReport {
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const bin = vitestBin();
+  const targetConfig = findTargetConfig(workspace);
+  const bin = workspaceVitestBin(workspace, targetConfig);
   if (!existsSync(bin)) {
     throw new Error("vitest is not installed for this package");
   }
@@ -509,7 +541,6 @@ export function runInWorkspace(
     );
   }
 
-  const targetConfig = findTargetConfig(workspace);
   const configFile = targetConfig === null ? "vitest.runner.config.ts" : WRAPPER_CONFIG;
   const reportFile = "vitest-report.json";
   const vitestArgs = [

@@ -2481,9 +2481,28 @@ function linkToolPackages(nodeModules) {
     if (!existsSync5(target)) {
       continue;
     }
-    rmSync4(join8(nodeModules, name), { recursive: true, force: true });
-    symlinkSync(target, join8(nodeModules, name), "dir");
+    const existing = join8(nodeModules, name);
+    if (existsSync5(existing)) {
+      continue;
+    }
+    symlinkSync(target, existing, "dir");
   }
+}
+function workspaceVitestBin(workspace, targetConfig = null) {
+  const candidates = [];
+  if (targetConfig !== null) {
+    const packageRoot2 = dirname5(targetConfig);
+    if (packageRoot2 !== workspace) {
+      candidates.push(join8(packageRoot2, "node_modules", ".bin", "vitest"));
+    }
+  }
+  candidates.push(join8(workspace, "node_modules", ".bin", "vitest"));
+  for (const candidate of candidates) {
+    if (existsSync5(candidate)) {
+      return candidate;
+    }
+  }
+  return vitestBin();
 }
 function createWorkspace(root, spawn = spawnSync3) {
   const modules = modulesDirectory();
@@ -2518,7 +2537,8 @@ function removeWorkspace(workspace) {
 }
 function runInWorkspace(workspace, files, options = {}) {
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const bin = vitestBin();
+  const targetConfig = findTargetConfig(workspace);
+  const bin = workspaceVitestBin(workspace, targetConfig);
   if (!existsSync5(bin)) {
     throw new Error("vitest is not installed for this package");
   }
@@ -2528,7 +2548,6 @@ function runInWorkspace(workspace, files, options = {}) {
       "no isolation mechanism is available; refusing to run untrusted tests"
     );
   }
-  const targetConfig = findTargetConfig(workspace);
   const configFile = targetConfig === null ? "vitest.runner.config.ts" : WRAPPER_CONFIG;
   const reportFile = "vitest-report.json";
   const vitestArgs = [
