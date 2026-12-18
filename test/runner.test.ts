@@ -376,6 +376,39 @@ describe("target package vitest config", () => {
   );
 
   it(
+    "collects generated tests under a projects-style target vitest config",
+    () => {
+      const root = makeRoot({
+        "vitest.config.mjs": [
+          'import { defineConfig } from "vitest/config";',
+          "export default defineConfig({",
+          "  test: {",
+          "    projects: [",
+          '      { test: { name: "unit", include: ["src/**/*.test.ts"], environment: "node" } },',
+          "    ],",
+          "  },",
+          "});",
+          "",
+        ].join("\n"),
+        "src/math.ts": MATH_MODULE,
+        ".testgap/add.testgap.test.ts": NESTED_TEST,
+      });
+
+      const report = runTests(
+        root,
+        [".testgap/add.testgap.test.ts"],
+        { allowUnsandboxed: true },
+      );
+
+      expect(report.runnerConfigError).toBeNull();
+      expect(report.passed).toBe(1);
+      expect(report.failed).toBe(0);
+      expect(report.ok).toBe(true);
+    },
+    60_000,
+  );
+
+  it(
     "records runner_config_error instead of a head test failure when the target config cannot load",
     async () => {
       const { extractFunctions } = await import("../src/functions.js");

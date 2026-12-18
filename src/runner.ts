@@ -291,15 +291,24 @@ function writeWrapperConfig(workspace: string, targetConfig: string): void {
   const content = `import { defineConfig, mergeConfig } from "vitest/config";
 import target from "${specifier}";
 
-const overrides = defineConfig({
+const base = mergeConfig((target ?? {}) as Record<string, unknown>, defineConfig({}));
+const mergedTest = {
+  ...((base as { test?: Record<string, unknown> }).test ?? {}),
+};
+// A projects-style config ignores the root test.include and only collects
+// its projects' files, so drop test.projects and collect the generated
+// .testgap test files directly.
+delete mergedTest.projects;
+
+export default {
+  ...base,
   test: {
+    ...mergedTest,
     include: ["**/.testgap/**/*.testgap.test.ts"],
     environment: "node",
     cache: false,
   },
-});
-
-export default mergeConfig((target ?? {}) as Record<string, unknown>, overrides);
+};
 `;
   writeFileSync(join(workspace, WRAPPER_CONFIG), content);
 }
