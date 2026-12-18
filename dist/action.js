@@ -174,6 +174,12 @@ import {
 import { tmpdir } from "os";
 import { dirname as dirname2, join as join3 } from "path";
 var HOSTS_CONTENT = "127.0.0.1 localhost\n::1 localhost\n";
+var SANDBOX_GIT_ENV = [
+  ["GIT_AUTHOR_NAME", "TestGap"],
+  ["GIT_AUTHOR_EMAIL", "testgap@localhost"],
+  ["GIT_COMMITTER_NAME", "TestGap"],
+  ["GIT_COMMITTER_EMAIL", "testgap@localhost"]
+];
 function ensureHostsFile() {
   const path = join3(tmpdir(), "testgap-sandbox-hosts");
   if (!existsSync2(path)) {
@@ -218,6 +224,9 @@ function bwrapInvocation(workspace, command, args, readOnly, hostsFile = ensureH
   invocation.push("--setenv", "TMPDIR", workspace);
   invocation.push("--setenv", "LANG", "C.UTF-8");
   invocation.push("--setenv", "TZ", "UTC");
+  for (const [name, value] of SANDBOX_GIT_ENV) {
+    invocation.push("--setenv", name, value);
+  }
   invocation.push(command, ...args);
   return invocation;
 }

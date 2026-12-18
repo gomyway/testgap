@@ -38,6 +38,9 @@ Fields:
 - `empty_answers` — provider attempts that returned no answer text.
 - `budget_skips` — functions skipped because their per-function time budget
   was spent.
+- `baseline_failures` — tests that failed on the unchanged head, each with
+  the first lines of its baseline Vitest output; the incremental stream also
+  appends a `baseline` event with the same output.
 - `attempts` — every provider attempt made by generation calls, in order,
   with the reported `model`, `finish_reason`, `empty` flag and `tokens`.
 

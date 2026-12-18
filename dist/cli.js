@@ -1637,6 +1637,10 @@ function buildRunLogEntry(source, functionsMapped) {
     droppedTests: source.summary.dropped,
     truncated: source.truncated,
     budget_skips: source.budgetSkips ?? 0,
+    baseline_failures: (source.baselineFailures ?? []).map((failure) => ({
+      file: failure.file,
+      output: failure.output
+    })),
     skipped: (source.skipped ?? []).map((skip) => ({
       id: skip.id,
       skip_reason: skip.skip_reason
@@ -1733,6 +1737,7 @@ function buildReportData(facts) {
         mutantVerdicts: facts.mutantVerdicts,
         truncated: facts.truncated,
         ...facts.budgetSkips === void 0 ? {} : { budgetSkips: facts.budgetSkips },
+        ...facts.baselineFailures === void 0 ? {} : { baselineFailures: facts.baselineFailures },
         testRepairs: facts.testRepairs,
         ...facts.skipped === void 0 ? {} : { skipped: facts.skipped },
         ...facts.failure === void 0 ? {} : { failure: facts.failure },
@@ -2141,6 +2146,12 @@ import {
 import { tmpdir as tmpdir2 } from "os";
 import { dirname as dirname4, join as join7 } from "path";
 var HOSTS_CONTENT = "127.0.0.1 localhost\n::1 localhost\n";
+var SANDBOX_GIT_ENV = [
+  ["GIT_AUTHOR_NAME", "TestGap"],
+  ["GIT_AUTHOR_EMAIL", "testgap@localhost"],
+  ["GIT_COMMITTER_NAME", "TestGap"],
+  ["GIT_COMMITTER_EMAIL", "testgap@localhost"]
+];
 function ensureHostsFile() {
   const path = join7(tmpdir2(), "testgap-sandbox-hosts");
   if (!existsSync4(path)) {
@@ -2185,6 +2196,9 @@ function bwrapInvocation(workspace, command, args, readOnly, hostsFile = ensureH
   invocation.push("--setenv", "TMPDIR", workspace);
   invocation.push("--setenv", "LANG", "C.UTF-8");
   invocation.push("--setenv", "TZ", "UTC");
+  for (const [name, value] of SANDBOX_GIT_ENV) {
+    invocation.push("--setenv", name, value);
+  }
   invocation.push(command, ...args);
   return invocation;
 }
@@ -2227,7 +2241,8 @@ function sandboxEnv(workspace) {
     TMPDIR: workspace,
     LANG: "C.UTF-8",
     TZ: "UTC",
-    CI: "1"
+    CI: "1",
+    ...Object.fromEntries(SANDBOX_GIT_ENV)
   };
 }
 
@@ -2520,6 +2535,7 @@ function runInWorkspace(workspace, files, options = {}) {
     workspace,
     "--config",
     configFile,
+    "--reporter=default",
     "--reporter=json",
     "--outputFile",
     reportFile,
@@ -2584,6 +2600,11 @@ function runInWorkspace(workspace, files, options = {}) {
     runnerConfigError
   };
 }
+var BASELINE_OUTPUT_LINES = 40;
+function baselineOutputExcerpt(output) {
+  const clean = output.replace(/\u001b\[[0-9;]*m/g, "");
+  return clean.split(/\r?\n/).slice(0, BASELINE_OUTPUT_LINES).join("\n");
+}
 function verifyInWorkspace(workspace, entries, options = {}) {
   const outcomes = [];
   for (const entry2 of entries) {
@@ -2610,6 +2631,7 @@ function verifyInWorkspace(workspace, entries, options = {}) {
         functionId: entry2.func.id,
         testFile: entry2.testFile,
         baselinePassed: false,
+        baselineOutput: baselineOutputExcerpt(baseline.output),
         mutants: [],
         killed: [],
         survived: [],
@@ -3249,6 +3271,7 @@ async function runCommand(command, options, root, diffText) {
         (failure) => failure.reason === "budget"
       ).length;
       const mutantVerdicts = [];
+      const baselineFailures = [];
       if (!options.noMutate && report.generated.length > 0) {
         const entries = report.generated.map((entry2) => ({
           func: entry2.func,
@@ -3266,6 +3289,17 @@ async function runCommand(command, options, root, diffText) {
             file: outcome.testFile,
             outcome: outcome.runnerConfigError !== null ? "runner config error" : !outcome.baselinePassed ? "failed baseline" : outcome.verified ? "verified" : outcome.mutants.length === 0 ? "dropped: no mutants" : "dropped: survived mutants"
           });
+          if (outcome.runnerConfigError === null && !outcome.baselinePassed) {
+            const output = outcome.baselineOutput ?? "";
+            baselineFailures.push({ file: outcome.testFile, output });
+            runLog?.append({
+              event: "baseline",
+              time: (/* @__PURE__ */ new Date()).toISOString(),
+              function: outcome.functionId,
+              file: outcome.testFile,
+              output
+            });
+          }
           for (const mutant of outcome.mutants) {
             mutantVerdicts.push({
               mutantId: mutant.id,
@@ -3356,6 +3390,7 @@ async function runCommand(command, options, root, diffText) {
         providerModels: report.models,
         truncated,
         budgetSkips,
+        baselineFailures,
         usageByModel: report.models.length > 0 ? report.usageByModel : {},
         testRepairs: report.testRepairs.map((test) => ({
           ...test,

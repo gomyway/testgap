@@ -41,6 +41,21 @@ describe("bwrapInvocation", () => {
     expect(hostsPath.length).toBeGreaterThan(0);
   });
 
+  it("sets a git identity and a writable HOME and TMPDIR", () => {
+    const args = bwrapInvocation("/work", "/usr/bin/node", [], []);
+
+    expect(args).toEqual(
+      expect.arrayContaining([
+        "--setenv", "HOME", "/work",
+        "--setenv", "TMPDIR", "/work",
+        "--setenv", "GIT_AUTHOR_NAME", "TestGap",
+        "--setenv", "GIT_AUTHOR_EMAIL", "testgap@localhost",
+        "--setenv", "GIT_COMMITTER_NAME", "TestGap",
+        "--setenv", "GIT_COMMITTER_EMAIL", "testgap@localhost",
+      ]),
+    );
+  });
+
   it("passes the command after the sandbox setup", () => {
     const args = bwrapInvocation("/work", "/usr/bin/node", ["a.js"], []);
 
@@ -54,6 +69,10 @@ describe("sandboxEnv", () => {
 
     expect(Object.keys(env).sort()).toEqual([
       "CI",
+      "GIT_AUTHOR_EMAIL",
+      "GIT_AUTHOR_NAME",
+      "GIT_COMMITTER_EMAIL",
+      "GIT_COMMITTER_NAME",
       "HOME",
       "LANG",
       "PATH",
@@ -61,6 +80,11 @@ describe("sandboxEnv", () => {
       "TZ",
     ]);
     expect(env["HOME"]).toBe("/work");
+    expect(env["TMPDIR"]).toBe("/work");
+    expect(env["GIT_AUTHOR_NAME"]).toBe("TestGap");
+    expect(env["GIT_AUTHOR_EMAIL"]).toBe("testgap@localhost");
+    expect(env["GIT_COMMITTER_NAME"]).toBe("TestGap");
+    expect(env["GIT_COMMITTER_EMAIL"]).toBe("testgap@localhost");
     expect(JSON.stringify(env)).not.toMatch(/TOKEN|KEY|GITHUB|INPUT_/);
   });
 });

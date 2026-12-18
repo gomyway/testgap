@@ -83,6 +83,12 @@ export interface RunLogAttempt {
   readonly tokens: number;
 }
 
+/** First Vitest output lines of a test that failed on the unchanged head. */
+export interface RunLogBaselineFailure {
+  readonly file: string;
+  readonly output: string;
+}
+
 /** One mapped function that was not sent to the model, and why. */
 export interface RunLogSkip {
   /** Function id of the mapped function. */
@@ -126,6 +132,8 @@ export interface RunLogSource {
   readonly truncated: number;
   /** Functions skipped because their per-function time budget was spent. */
   readonly budgetSkips?: number;
+  /** Baseline failures with the first lines of their Vitest output. */
+  readonly baselineFailures?: readonly RunLogBaselineFailure[];
   /** Per-test repair outcomes, one entry per generated-test attempt. */
   readonly testRepairs: readonly RunLogTest[];
   /** Mapped functions that were not sent to the model, with their reasons. */
@@ -164,6 +172,8 @@ export interface RunLogEntry {
   readonly truncated: number;
   /** Functions skipped because their per-function time budget was spent. */
   readonly budget_skips: number;
+  /** Tests that failed on the unchanged head, with the first output lines. */
+  readonly baseline_failures: readonly RunLogBaselineFailure[];
   /** Per-test repair records: `repair_attempts`, `repair_passes`, `repaired`. */
   readonly tests: readonly RunLogTest[];
   /** Mapped functions that were not sent to the model, with their reasons. */
@@ -235,6 +245,10 @@ export function buildRunLogEntry(
     droppedTests: source.summary.dropped,
     truncated: source.truncated,
     budget_skips: source.budgetSkips ?? 0,
+    baseline_failures: (source.baselineFailures ?? []).map((failure) => ({
+      file: failure.file,
+      output: failure.output,
+    })),
     skipped: (source.skipped ?? []).map((skip) => ({
       id: skip.id,
       skip_reason: skip.skip_reason,

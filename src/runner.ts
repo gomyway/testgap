@@ -519,6 +519,7 @@ export function runInWorkspace(
     workspace,
     "--config",
     configFile,
+    "--reporter=default",
     "--reporter=json",
     "--outputFile",
     reportFile,
@@ -630,12 +631,23 @@ export interface MutationEntry {
   readonly testFile: string;
 }
 
+/** How many lines of baseline Vitest output are kept per failing file. */
+export const BASELINE_OUTPUT_LINES = 40;
+
+/** First lines of a failing baseline run's Vitest output. */
+export function baselineOutputExcerpt(output: string): string {
+  const clean = output.replace(/\u001b\[[0-9;]*m/g, "");
+  return clean.split(/\r?\n/).slice(0, BASELINE_OUTPUT_LINES).join("\n");
+}
+
 /** Result of checking one generated test file against its function's mutants. */
 export interface MutationOutcome {
   readonly functionId: string;
   readonly testFile: string;
   /** Whether the test passed on the unmutated module. */
   readonly baselinePassed: boolean;
+  /** First lines of the baseline Vitest output, when the baseline failed. */
+  readonly baselineOutput?: string;
   readonly mutants: readonly Mutant[];
   /** Mutants the test caught (it failed on them). */
   readonly killed: readonly string[];
@@ -691,6 +703,7 @@ export function verifyInWorkspace(
         functionId: entry.func.id,
         testFile: entry.testFile,
         baselinePassed: false,
+        baselineOutput: baselineOutputExcerpt(baseline.output),
         mutants: [],
         killed: [],
         survived: [],

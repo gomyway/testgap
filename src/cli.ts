@@ -53,6 +53,7 @@ import {
 import {
   runLogLine,
   RunLogStream,
+  type RunLogBaselineFailure,
   type RunLogSkip,
 } from "./runlog.js";
 import { detectSandbox } from "./sandbox.js";
@@ -745,6 +746,7 @@ async function runCommand(
         (failure) => failure.reason === "budget",
       ).length;
       const mutantVerdicts: MutantVerdict[] = [];
+      const baselineFailures: RunLogBaselineFailure[] = [];
       if (!options.noMutate && report.generated.length > 0) {
         const entries = report.generated.map((entry) => ({
           func: entry.func,
@@ -770,6 +772,20 @@ async function runCommand(
                     ? "dropped: no mutants"
                     : "dropped: survived mutants",
           });
+          if (
+            outcome.runnerConfigError === null &&
+            !outcome.baselinePassed
+          ) {
+            const output = outcome.baselineOutput ?? "";
+            baselineFailures.push({ file: outcome.testFile, output });
+            runLog?.append({
+              event: "baseline",
+              time: new Date().toISOString(),
+              function: outcome.functionId,
+              file: outcome.testFile,
+              output,
+            });
+          }
           for (const mutant of outcome.mutants) {
             mutantVerdicts.push({
               mutantId: mutant.id,
@@ -868,6 +884,7 @@ async function runCommand(
         providerModels: report.models,
         truncated,
         budgetSkips,
+        baselineFailures,
         usageByModel: report.models.length > 0 ? report.usageByModel : {},
         testRepairs: report.testRepairs.map((test) => ({
           ...test,

@@ -20,6 +20,7 @@ import type { LlmUsage } from "./llm.js";
 import { estimateCost, PRICE_LABEL } from "./pricing.js";
 import type {
   RunLogAttempt,
+  RunLogBaselineFailure,
   RunLogEntry,
   RunLogSkip,
   RunLogTest,
@@ -128,6 +129,8 @@ export interface ReportFacts {
   readonly truncated: number;
   /** Functions skipped because their per-function time budget was spent. */
   readonly budgetSkips?: number;
+  /** Baseline failures with the first lines of their Vitest output. */
+  readonly baselineFailures?: readonly RunLogBaselineFailure[];
   /** Token usage per model actually reported by the provider. */
   readonly usageByModel: Readonly<Record<string, LlmUsage>>;
   /** Per-test repair outcomes from generation, one entry per attempted test. */
@@ -227,6 +230,9 @@ export function buildReportData(facts: ReportFacts): ReportData {
         ...(facts.budgetSkips === undefined
           ? {}
           : { budgetSkips: facts.budgetSkips }),
+        ...(facts.baselineFailures === undefined
+          ? {}
+          : { baselineFailures: facts.baselineFailures }),
         testRepairs: facts.testRepairs,
         ...(facts.skipped === undefined ? {} : { skipped: facts.skipped }),
         ...(facts.failure === undefined ? {} : { failure: facts.failure }),

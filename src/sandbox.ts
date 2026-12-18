@@ -30,6 +30,17 @@ import { dirname, join } from "node:path";
 /** Loopback-only hosts file, so local name resolution never needs DNS. */
 const HOSTS_CONTENT = "127.0.0.1 localhost\n::1 localhost\n";
 
+/**
+ * Git identity for tests that create commits inside the sandbox. The
+ * sandboxed environment is cleared, so git has no config of its own to read.
+ */
+const SANDBOX_GIT_ENV = [
+  ["GIT_AUTHOR_NAME", "TestGap"],
+  ["GIT_AUTHOR_EMAIL", "testgap@localhost"],
+  ["GIT_COMMITTER_NAME", "TestGap"],
+  ["GIT_COMMITTER_EMAIL", "testgap@localhost"],
+] as const;
+
 /** Writes (once) the sandbox hosts file and returns its path. */
 function ensureHostsFile(): string {
   const path = join(tmpdir(), "testgap-sandbox-hosts");
@@ -97,6 +108,9 @@ export function bwrapInvocation(
   invocation.push("--setenv", "TMPDIR", workspace);
   invocation.push("--setenv", "LANG", "C.UTF-8");
   invocation.push("--setenv", "TZ", "UTC");
+  for (const [name, value] of SANDBOX_GIT_ENV) {
+    invocation.push("--setenv", name, value);
+  }
   invocation.push(command, ...args);
   return invocation;
 }
@@ -156,5 +170,6 @@ export function sandboxEnv(workspace: string): Record<string, string> {
     LANG: "C.UTF-8",
     TZ: "UTC",
     CI: "1",
+    ...Object.fromEntries(SANDBOX_GIT_ENV),
   };
 }

@@ -812,15 +812,28 @@ describe("cli run", () => {
         }),
       );
 
-      const code = await main([
-        "run",
-        "--diff",
-        diffPath,
-        "--root",
-        root,
-        "--mock",
-        mockPath,
-      ]);
+      const logPath = join(root, "run-log.jsonl");
+      writeFileSync(logPath, "");
+      const savedRunLog = process.env["TESTGAP_RUN_LOG"];
+      process.env["TESTGAP_RUN_LOG"] = logPath;
+      let code: number;
+      try {
+        code = await main([
+          "run",
+          "--diff",
+          diffPath,
+          "--root",
+          root,
+          "--mock",
+          mockPath,
+        ]);
+      } finally {
+        if (savedRunLog === undefined) {
+          delete process.env["TESTGAP_RUN_LOG"];
+        } else {
+          process.env["TESTGAP_RUN_LOG"] = savedRunLog;
+        }
+      }
 
       expect(code).toBe(1);
       expect(stdout()).toContain(
@@ -830,6 +843,21 @@ describe("cli run", () => {
       expect(stdout()).not.toContain("#sub#m");
       expect(stderr()).toContain(
         "ERROR baseline .testgap/sub.testgap.test.ts",
+      );
+
+      const events = readFileSync(logPath, "utf8")
+        .split("\n")
+        .filter((line) => line.length > 0)
+        .map((line) => JSON.parse(line) as Record<string, unknown>);
+      const baselineEvent = events.find((entry) => entry["event"] === "baseline");
+      expect(baselineEvent?.["file"]).toBe(".testgap/sub.testgap.test.ts");
+      expect(String(baselineEvent?.["output"])).toContain("expected 2 to be 99");
+      const finalEntry = events[events.length - 1] as {
+        baseline_failures?: { file: string; output: string }[];
+      };
+      expect(finalEntry.baseline_failures).toHaveLength(1);
+      expect(finalEntry.baseline_failures?.[0]?.output).toContain(
+        "expected 2 to be 99",
       );
     },
     120_000,
