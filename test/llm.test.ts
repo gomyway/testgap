@@ -620,6 +620,57 @@ describe("empty-answer retries", () => {
     expect(result.usage.totalTokens).toBe(105 + 105 + 27);
   });
 
+  it("retries an empty stop answer once with a larger budget and low effort", async () => {
+    const bodies: { model: string; max_tokens: number; reasoning_effort?: string }[] = [];
+    const logged: string[] = [];
+    let call = 0;
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body ?? "{}")) as { model: string; max_tokens: number });
+      call += 1;
+      if (call === 1) {
+        return jsonResponse({
+          model: "model-empty",
+          choices: [
+            { message: { role: "assistant", content: "  " }, finish_reason: "stop" },
+          ],
+          usage: { prompt_tokens: 5, completion_tokens: 10, total_tokens: 15 },
+        });
+      }
+      return answer("model-second", "import { it } from 'vitest';");
+    });
+
+    const result = await chatComplete({
+      messages,
+      model: "auto",
+      maxTokens: 2048,
+      fetchImpl: asFetch(fetchMock),
+      sleep: async () => {},
+      log: (line) => logged.push(line),
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(bodies[1]?.max_tokens).toBe(32_768);
+    expect(bodies[1]?.reasoning_effort).toBe("low");
+    expect(logged[0]).toContain("empty answer");
+    expect(logged[0]).toContain("low reasoning effort");
+    expect(result.attempts.map((a) => a.empty)).toEqual([true, false]);
+  });
+
+  it("stops with TimeBudgetError before sending a request past the deadline", async () => {
+    const fetchMock = vi.fn(async () => answer("model", "text"));
+    await expect(
+      chatComplete({
+        messages,
+        maxTokens: 1024,
+        deadlineMs: 1,
+        fetchImpl: asFetch(fetchMock),
+        sleep: async () => {},
+        log: () => {},
+      }),
+    ).rejects.toMatchObject({ name: "TimeBudgetError" });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("fails clearly when three attempts are all empty", async () => {
     const fetchMock = vi.fn(async () => emptyLength("model-empty"));
 

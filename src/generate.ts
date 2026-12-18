@@ -24,9 +24,9 @@ import { dirname, extname, join, relative, resolve, sep } from "node:path";
 import * as ts from "typescript";
 import type { ChangedFunction } from "./functions.js";
 import type { ChatMessage, ChatOptions, LlmResult, LlmUsage } from "./llm.js";
-import { chatComplete, LlmError } from "./llm.js";
+import { chatComplete, LlmError, TimeBudgetError } from "./llm.js";
 import type { RunLogAttempt, RunLogTest } from "./runlog.js";
-import { maxTokens } from "./config.js";
+import { functionBudgetMs, maxTokens } from "./config.js";
 import { findTestFiles } from "./untested.js";
 
 /** How the generator talks to a model; injectable for tests and mocks. */
@@ -38,6 +38,8 @@ export interface GenerateOptions {
   readonly chat?: GenerateChat;
   readonly model?: string;
   readonly maxTokens?: number;
+  /** Per-function wall-clock budget in milliseconds; overrides the default. */
+  readonly functionBudgetMs?: number;
   /** Overrides the style sample picked from the repository's own tests. */
   readonly sampleTest?: string | null;
 }
@@ -57,7 +59,7 @@ export interface GeneratedTest {
 }
 
 /** Why generation did not produce a test for a function. */
-export type GenerateFailureReason = "truncated" | "compile" | "model";
+export type GenerateFailureReason = "truncated" | "compile" | "model" | "budget";
 
 /** One function for which no type-checking test could be produced. */
 export interface GenerateFailure {
@@ -797,6 +799,9 @@ export async function generateTests(
   for (const func of functions) {
     const testPath = testPaths.get(func.id) ?? generatedTestPath(func);
     const importSpecifier = importSpecifierFor(func, testPath);
+    const budgetMs = options.functionBudgetMs ?? functionBudgetMs();
+    const deadline =
+      budgetMs > 0 ? Date.now() + budgetMs : undefined;
 
     let moduleSource: string;
     try {
@@ -824,10 +829,17 @@ export async function generateTests(
     let done = false;
     let truncated = false;
     let modelFailed = false;
+    let budgetSpent = false;
     let repairAttempted = false;
     let repaired = false;
     let repairPasses = 0;
     for (let attempt = 1; attempt <= MAX_ATTEMPTS && !done; attempt += 1) {
+      if (deadline !== undefined && Date.now() >= deadline) {
+        // The function's time budget is spent: skip it instead of starting
+        // another model call.
+        budgetSpent = true;
+        break;
+      }
       if (attempt > 1) {
         // At most two repair passes per test; never an unbounded loop.
         repairAttempted = true;
@@ -840,6 +852,7 @@ export async function generateTests(
           maxTokens: options.maxTokens ?? maxTokens(),
           temperature: 0,
           ...(options.model === undefined ? {} : { model: options.model }),
+          ...(deadline === undefined ? {} : { deadlineMs: deadline }),
         });
       } catch (error) {
         // A failed attempt (for example an empty answer cut off at the token
@@ -867,10 +880,15 @@ export async function generateTests(
               generationAttempts.push({
                 model: attempt.model,
                 finish_reason: attempt.finishReason,
+                empty: attempt.empty ?? false,
                 tokens: attempt.usage.totalTokens,
               });
             }
           }
+        }
+        if (error instanceof TimeBudgetError) {
+          budgetSpent = true;
+          break;
         }
         modelFailed = true;
         failures.push({
@@ -885,6 +903,7 @@ export async function generateTests(
         generationAttempts.push({
           model: attempt.model,
           finish_reason: attempt.finishReason,
+          empty: attempt.empty ?? false,
           tokens: attempt.usage.totalTokens,
         });
       }
@@ -955,6 +974,12 @@ export async function generateTests(
       rmSync(join(root, testPath), { force: true });
       if (modelFailed) {
         // The model failure was already recorded above.
+      } else if (budgetSpent) {
+        failures.push({
+          func,
+          reason: "budget",
+          error: `generation time budget spent (${budgetMs} ms); function skipped`,
+        });
       } else if (truncated) {
         failures.push({
           func,

@@ -77,6 +77,8 @@ export interface RunLogAttempt {
   /** Model the provider reported for this attempt. */
   readonly model: string;
   readonly finish_reason: string | null;
+  /** True when the attempt returned no answer text. */
+  readonly empty?: boolean;
   /** Total tokens the provider reported for this attempt. */
   readonly tokens: number;
 }
@@ -122,6 +124,8 @@ export interface RunLogSource {
   readonly mutantVerdicts: readonly VerdictLike[];
   /** Functions whose generation failed because the output was truncated. */
   readonly truncated: number;
+  /** Functions skipped because their per-function time budget was spent. */
+  readonly budgetSkips?: number;
   /** Per-test repair outcomes, one entry per generated-test attempt. */
   readonly testRepairs: readonly RunLogTest[];
   /** Mapped functions that were not sent to the model, with their reasons. */
@@ -158,6 +162,8 @@ export interface RunLogEntry {
   readonly mutationScore: number | null;
   readonly droppedTests: number;
   readonly truncated: number;
+  /** Functions skipped because their per-function time budget was spent. */
+  readonly budget_skips: number;
   /** Per-test repair records: `repair_attempts`, `repair_passes`, `repaired`. */
   readonly tests: readonly RunLogTest[];
   /** Mapped functions that were not sent to the model, with their reasons. */
@@ -176,6 +182,8 @@ export interface RunLogEntry {
   readonly retry_count: number;
   /** Provider attempts that stopped at the token budget (`finish_reason: length`). */
   readonly length_stops: number;
+  /** Provider attempts that returned no answer text. */
+  readonly empty_answers: number;
   /** Every provider attempt made by generation calls, in order. */
   readonly attempts: readonly RunLogAttempt[];
 }
@@ -210,6 +218,7 @@ export function buildRunLogEntry(
   const attempts = (source.attempts ?? []).map((attempt) => ({
     model: attempt.model,
     finish_reason: attempt.finish_reason,
+    empty: attempt.empty ?? false,
     tokens: attempt.tokens,
   }));
   return {
@@ -225,6 +234,7 @@ export function buildRunLogEntry(
     mutationScore: mutationScore(source.mutantVerdicts),
     droppedTests: source.summary.dropped,
     truncated: source.truncated,
+    budget_skips: source.budgetSkips ?? 0,
     skipped: (source.skipped ?? []).map((skip) => ({
       id: skip.id,
       skip_reason: skip.skip_reason,
@@ -241,6 +251,7 @@ export function buildRunLogEntry(
     length_stops: attempts.filter(
       (attempt) => attempt.finish_reason === "length",
     ).length,
+    empty_answers: attempts.filter((attempt) => attempt.empty).length,
     attempts,
   };
 }

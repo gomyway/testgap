@@ -126,6 +126,8 @@ export interface ReportFacts {
   readonly providerModels: readonly string[];
   /** Functions whose generation failed because the output was truncated. */
   readonly truncated: number;
+  /** Functions skipped because their per-function time budget was spent. */
+  readonly budgetSkips?: number;
   /** Token usage per model actually reported by the provider. */
   readonly usageByModel: Readonly<Record<string, LlmUsage>>;
   /** Per-test repair outcomes from generation, one entry per attempted test. */
@@ -222,6 +224,9 @@ export function buildReportData(facts: ReportFacts): ReportData {
         },
         mutantVerdicts: facts.mutantVerdicts,
         truncated: facts.truncated,
+        ...(facts.budgetSkips === undefined
+          ? {}
+          : { budgetSkips: facts.budgetSkips }),
         testRepairs: facts.testRepairs,
         ...(facts.skipped === undefined ? {} : { skipped: facts.skipped }),
         ...(facts.failure === undefined ? {} : { failure: facts.failure }),
@@ -334,6 +339,12 @@ export function renderMarkdown(data: ReportData): string {
   lines.push(`- tokens: ${data.usage.totalTokens}`);
   if (data.runLog.length_stops > 0) {
     lines.push(`- length stops: ${data.runLog.length_stops}`);
+  }
+  if (data.runLog.empty_answers > 0) {
+    lines.push(`- empty answers: ${data.runLog.empty_answers}`);
+  }
+  if (data.runLog.budget_skips > 0) {
+    lines.push(`- budget skips: ${data.runLog.budget_skips}`);
   }
   if (data.summary.repairAttempts > 0) {
     lines.push(`- repair attempts: ${data.summary.repairAttempts}`);

@@ -58,6 +58,21 @@ export function maxOldSpaceMb(): number {
  */
 export const DEFAULT_MAX_TOKENS = 8192;
 
+/**
+ * Default wall-clock budget, in milliseconds, for generating one function's
+ * test (all model attempts and repair passes included). Once spent, the
+ * function is skipped so a slow reasoning model cannot hold up the run.
+ */
+export const DEFAULT_FUNCTION_BUDGET_MS = 90_000;
+
+/** Resolves the per-function generation time budget for this run. */
+export function functionBudgetMs(): number {
+  const configured = Number(process.env["TESTGAP_FUNCTION_BUDGET_MS"]);
+  return Number.isInteger(configured) && configured > 0
+    ? configured
+    : DEFAULT_FUNCTION_BUDGET_MS;
+}
+
 /** Resolves the generation token budget for this run. */
 export function maxTokens(): number {
   const configured = Number(process.env["TESTGAP_MAX_TOKENS"]);

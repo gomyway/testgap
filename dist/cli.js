@@ -377,6 +377,11 @@ function maxOldSpaceMb() {
   return Number.isInteger(configured) && configured > 0 ? configured : DEFAULT_MAX_OLD_SPACE_MB;
 }
 var DEFAULT_MAX_TOKENS = 8192;
+var DEFAULT_FUNCTION_BUDGET_MS = 9e4;
+function functionBudgetMs() {
+  const configured = Number(process.env["TESTGAP_FUNCTION_BUDGET_MS"]);
+  return Number.isInteger(configured) && configured > 0 ? configured : DEFAULT_FUNCTION_BUDGET_MS;
+}
 function maxTokens() {
   const configured = Number(process.env["TESTGAP_MAX_TOKENS"]);
   return Number.isInteger(configured) && configured > 0 ? configured : DEFAULT_MAX_TOKENS;
@@ -401,6 +406,12 @@ var LlmError = class extends Error {
     this.model = details?.model;
     this.attempts = details?.attempts;
     this.retryCount = details?.retryCount;
+  }
+};
+var TimeBudgetError = class extends LlmError {
+  constructor(message, details) {
+    super(message, null, details);
+    this.name = "TimeBudgetError";
   }
 };
 var DEFAULT_BASE_URL = "https://api.fireworks.ai/inference/v1";
@@ -440,9 +451,11 @@ async function chatComplete(options) {
 `));
   let currentMaxTokens = options.maxTokens ?? 256;
   let currentModel = model;
-  let lengthRetried = false;
+  let lowEffortRetried = false;
   let autoRetried = false;
   let fetchRetried = false;
+  const deadline = options.deadlineMs;
+  const remainingMs = () => deadline === void 0 ? Number.POSITIVE_INFINITY : deadline - Date.now();
   const attempts = [];
   const totalUsage = () => attempts.reduce(
     (sum, entry2) => ({
@@ -453,8 +466,21 @@ async function chatComplete(options) {
     }),
     { promptTokens: 0, completionTokens: 0, reasoningTokens: 0, totalTokens: 0 }
   );
+  const budgetError = (message, reported) => {
+    const modelName = reported ?? attempts[attempts.length - 1]?.model ?? void 0;
+    return new TimeBudgetError(message, {
+      usage: totalUsage(),
+      ...modelName === void 0 ? {} : { model: modelName },
+      attempts,
+      retryCount: Math.max(0, attempts.length - 1)
+    });
+  };
   const started = Date.now();
   for (let attempt = 0; ; attempt += 1) {
+    const remainingBeforeRequest = remainingMs();
+    if (remainingBeforeRequest <= 0) {
+      throw budgetError("generation time budget spent before the request");
+    }
     const body = JSON.stringify({
       model: currentModel,
       messages: options.messages,
@@ -463,7 +489,7 @@ async function chatComplete(options) {
       // The cut-off retry sends the answer budget to the cap and asks the
       // model to spend less of it on reasoning, so more of it is left for
       // the test file itself.
-      ...lengthRetried ? { reasoning_effort: "low" } : {}
+      ...lowEffortRetried ? { reasoning_effort: "low" } : {}
     });
     let response;
     try {
@@ -473,9 +499,13 @@ async function chatComplete(options) {
           "content-type": "application/json",
           authorization: `Bearer ${apiKey}`
         },
-        body
+        body,
+        ...deadline === void 0 ? {} : { signal: AbortSignal.timeout(Math.max(1, remainingBeforeRequest)) }
       });
     } catch (error) {
+      if (deadline !== void 0 && remainingMs() <= 0) {
+        throw budgetError("generation time budget spent during the request");
+      }
       const message = error instanceof Error ? error.message : String(error);
       const cause = error.cause?.code;
       const transient = /fetch failed/i.test(message) || typeof cause === "string" && [
@@ -488,6 +518,9 @@ async function chatComplete(options) {
         "UND_ERR_CONNECT_TIMEOUT"
       ].includes(cause);
       if (transient && !fetchRetried) {
+        if (remainingMs() <= 0) {
+          throw budgetError("generation time budget spent before the fetch retry");
+        }
         fetchRetried = true;
         log(
           `generation request failed with a transient fetch error (${message}); retrying once with backoff`
@@ -510,44 +543,70 @@ async function chatComplete(options) {
       const text = data.choices?.[0]?.message?.content ?? "";
       const finishReason = data.choices?.[0]?.finish_reason ?? null;
       const reportedModel = data.model ?? currentModel;
+      const empty = text.trim().length === 0;
       attempts.push({
         model: reportedModel,
         finishReason,
+        empty,
         usage: readUsage(data)
       });
-      if (finishReason === "length" && !lengthRetried && options.allowEmptyText !== true) {
-        const raised = currentMaxTokens >= MAX_TOKENS_CAP ? currentMaxTokens : MAX_TOKENS_CAP;
-        if (raised > currentMaxTokens) {
-          lengthRetried = true;
-          log(
-            `model answer cut off at the token budget (finish_reason: length); retrying once with max_tokens=${currentMaxTokens} raised to ${raised} and low reasoning effort`
-          );
-          currentMaxTokens = raised;
-          continue;
-        }
-        log(
-          `model answer cut off at the token budget (finish_reason: length); max_tokens is already at the cap (${MAX_TOKENS_CAP})`
-        );
-      }
-      if (text.trim().length === 0 && options.allowEmptyText !== true) {
-        if (!autoRetried) {
-          autoRetried = true;
-          currentModel = "auto";
-          log(
-            `model returned an empty answer (finish_reason: ${finishReason ?? "none"}); retrying once as a fresh call with model auto`
-          );
-          continue;
-        }
-        throw new LlmError(
-          `model returned an empty answer: text was empty (HTTP ${response.status}, finish_reason: ${finishReason ?? "none"})`,
-          response.status,
-          {
-            usage: totalUsage(),
-            model: reportedModel,
-            attempts,
-            retryCount: attempts.length - 1
+      if (options.allowEmptyText !== true) {
+        const cutOff = finishReason === "length";
+        if (cutOff || empty) {
+          const raised = currentMaxTokens >= MAX_TOKENS_CAP ? currentMaxTokens : MAX_TOKENS_CAP;
+          const canRaise = raised > currentMaxTokens;
+          if (!lowEffortRetried && (canRaise || empty)) {
+            if (remainingMs() <= 0) {
+              throw budgetError(
+                "generation time budget spent before the retry",
+                reportedModel
+              );
+            }
+            lowEffortRetried = true;
+            if (cutOff) {
+              log(
+                `model answer cut off at the token budget (finish_reason: length); retrying once with max_tokens=${currentMaxTokens} raised to ${raised} and low reasoning effort`
+              );
+            } else {
+              log(
+                `model returned an empty answer (finish_reason: ${finishReason ?? "none"}); retrying once with max_tokens=${currentMaxTokens} raised to ${raised} and low reasoning effort`
+              );
+            }
+            currentMaxTokens = raised;
+            continue;
           }
-        );
+          if (cutOff && !empty) {
+            log(
+              `model answer cut off at the token budget (finish_reason: length); max_tokens is already at the cap (${MAX_TOKENS_CAP})`
+            );
+          }
+        }
+        if (empty) {
+          if (!autoRetried) {
+            if (remainingMs() <= 0) {
+              throw budgetError(
+                "generation time budget spent before the fresh auto call",
+                reportedModel
+              );
+            }
+            autoRetried = true;
+            currentModel = "auto";
+            log(
+              `model returned an empty answer (finish_reason: ${finishReason ?? "none"}); retrying once as a fresh call with model auto`
+            );
+            continue;
+          }
+          throw new LlmError(
+            `model returned an empty answer: text was empty (HTTP ${response.status}, finish_reason: ${finishReason ?? "none"})`,
+            response.status,
+            {
+              usage: totalUsage(),
+              model: reportedModel,
+              attempts,
+              retryCount: attempts.length - 1
+            }
+          );
+        }
       }
       return {
         text,
@@ -562,6 +621,9 @@ async function chatComplete(options) {
     const status = response.status;
     const retryable = status === 429 || status >= 500;
     if (retryable && attempt < maxRetries) {
+      if (remainingMs() <= 0) {
+        throw budgetError("generation time budget spent before the HTTP retry");
+      }
       await sleep(backoffMs(attempt));
       continue;
     }
@@ -1251,6 +1313,8 @@ async function generateTests(root, functions, options = {}) {
   for (const func of functions) {
     const testPath = testPaths.get(func.id) ?? generatedTestPath(func);
     const importSpecifier = importSpecifierFor(func, testPath);
+    const budgetMs = options.functionBudgetMs ?? functionBudgetMs();
+    const deadline = budgetMs > 0 ? Date.now() + budgetMs : void 0;
     let moduleSource;
     try {
       moduleSource = readFileSync3(join3(root, func.file), "utf8");
@@ -1275,10 +1339,15 @@ async function generateTests(root, functions, options = {}) {
     let done = false;
     let truncated = false;
     let modelFailed = false;
+    let budgetSpent = false;
     let repairAttempted = false;
     let repaired = false;
     let repairPasses = 0;
     for (let attempt = 1; attempt <= MAX_ATTEMPTS && !done; attempt += 1) {
+      if (deadline !== void 0 && Date.now() >= deadline) {
+        budgetSpent = true;
+        break;
+      }
       if (attempt > 1) {
         repairAttempted = true;
         repairPasses = attempt - 1;
@@ -1289,7 +1358,8 @@ async function generateTests(root, functions, options = {}) {
           messages,
           maxTokens: options.maxTokens ?? maxTokens(),
           temperature: 0,
-          ...options.model === void 0 ? {} : { model: options.model }
+          ...options.model === void 0 ? {} : { model: options.model },
+          ...deadline === void 0 ? {} : { deadlineMs: deadline }
         });
       } catch (error) {
         if (error instanceof LlmError) {
@@ -1314,10 +1384,15 @@ async function generateTests(root, functions, options = {}) {
               generationAttempts.push({
                 model: attempt2.model,
                 finish_reason: attempt2.finishReason,
+                empty: attempt2.empty ?? false,
                 tokens: attempt2.usage.totalTokens
               });
             }
           }
+        }
+        if (error instanceof TimeBudgetError) {
+          budgetSpent = true;
+          break;
         }
         modelFailed = true;
         failures.push({
@@ -1332,6 +1407,7 @@ async function generateTests(root, functions, options = {}) {
         generationAttempts.push({
           model: attempt2.model,
           finish_reason: attempt2.finishReason,
+          empty: attempt2.empty ?? false,
           tokens: attempt2.usage.totalTokens
         });
       }
@@ -1392,6 +1468,12 @@ async function generateTests(root, functions, options = {}) {
     if (!done) {
       rmSync(join3(root, testPath), { force: true });
       if (modelFailed) {
+      } else if (budgetSpent) {
+        failures.push({
+          func,
+          reason: "budget",
+          error: `generation time budget spent (${budgetMs} ms); function skipped`
+        });
       } else if (truncated) {
         failures.push({
           func,
@@ -1569,6 +1651,7 @@ function buildRunLogEntry(source, functionsMapped) {
   const attempts = (source.attempts ?? []).map((attempt) => ({
     model: attempt.model,
     finish_reason: attempt.finish_reason,
+    empty: attempt.empty ?? false,
     tokens: attempt.tokens
   }));
   return {
@@ -1584,6 +1667,7 @@ function buildRunLogEntry(source, functionsMapped) {
     mutationScore: mutationScore(source.mutantVerdicts),
     droppedTests: source.summary.dropped,
     truncated: source.truncated,
+    budget_skips: source.budgetSkips ?? 0,
     skipped: (source.skipped ?? []).map((skip) => ({
       id: skip.id,
       skip_reason: skip.skip_reason
@@ -1598,6 +1682,7 @@ function buildRunLogEntry(source, functionsMapped) {
     length_stops: attempts.filter(
       (attempt) => attempt.finish_reason === "length"
     ).length,
+    empty_answers: attempts.filter((attempt) => attempt.empty).length,
     attempts
   };
 }
@@ -1678,6 +1763,7 @@ function buildReportData(facts) {
         },
         mutantVerdicts: facts.mutantVerdicts,
         truncated: facts.truncated,
+        ...facts.budgetSkips === void 0 ? {} : { budgetSkips: facts.budgetSkips },
         testRepairs: facts.testRepairs,
         ...facts.skipped === void 0 ? {} : { skipped: facts.skipped },
         ...facts.failure === void 0 ? {} : { failure: facts.failure },
@@ -1772,6 +1858,12 @@ function renderMarkdown(data) {
   lines.push(`- tokens: ${data.usage.totalTokens}`);
   if (data.runLog.length_stops > 0) {
     lines.push(`- length stops: ${data.runLog.length_stops}`);
+  }
+  if (data.runLog.empty_answers > 0) {
+    lines.push(`- empty answers: ${data.runLog.empty_answers}`);
+  }
+  if (data.runLog.budget_skips > 0) {
+    lines.push(`- budget skips: ${data.runLog.budget_skips}`);
   }
   if (data.summary.repairAttempts > 0) {
     lines.push(`- repair attempts: ${data.summary.repairAttempts}`);
@@ -2755,6 +2847,7 @@ async function scriptedChat(path) {
         {
           model: "scripted-mock",
           finishReason: "stop",
+          empty: false,
           usage: { promptTokens: 0, completionTokens: 0, reasoningTokens: 0, totalTokens: 0 }
         }
       ]
@@ -3174,6 +3267,9 @@ async function runCommand(command, options, root, diffText) {
       const truncated = report.failures.filter(
         (failure) => failure.reason === "truncated"
       ).length;
+      const budgetSkips = report.failures.filter(
+        (failure) => failure.reason === "budget"
+      ).length;
       const mutantVerdicts = [];
       if (!options.noMutate && report.generated.length > 0) {
         const entries = report.generated.map((entry2) => ({
@@ -3281,6 +3377,7 @@ async function runCommand(command, options, root, diffText) {
         models: report.models,
         providerModels: report.models,
         truncated,
+        budgetSkips,
         usageByModel: report.models.length > 0 ? report.usageByModel : {},
         testRepairs: report.testRepairs.map((test) => ({
           ...test,

@@ -129,10 +129,16 @@ Generation options:
   the same value from the environment. Routed models can spend part of the
   budget on reasoning tokens, so the budget is generous.
 - When a response reports `finish_reason: length`, including an empty cut-off
-  answer, the client retries once with the budget raised to the cap and low
-  reasoning effort; a response still cut off after that is reported with the
-  reason `truncated` (distinct from compile and test failures), and length
-  stops are counted in the run log and report.
+  answer, or returns empty text, the client retries once with the budget
+  raised to the cap and low reasoning effort; a response still cut off after
+  that is reported with the reason `truncated` (distinct from compile and test
+  failures), and length stops and empty answers are counted in the run log
+  and report.
+- `TESTGAP_FUNCTION_BUDGET_MS` caps the wall-clock time spent generating one
+  function's test, retries and repair passes included. Once a function's
+  budget is spent it is skipped with the reason `budget`, so a slow reasoning
+  model cannot hold up the run; budget skips are counted in the run log and
+  report.
 - `--model <id>` overrides the model for one run (see Model settings below).
 
 ### Local development

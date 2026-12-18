@@ -35,8 +35,11 @@ Fields:
   single generation.
 - `length_stops` — provider attempts that stopped at the token budget
   (`finish_reason: length`), including attempts that were retried.
+- `empty_answers` — provider attempts that returned no answer text.
+- `budget_skips` — functions skipped because their per-function time budget
+  was spent.
 - `attempts` — every provider attempt made by generation calls, in order,
-  with the reported `model`, `finish_reason` and `tokens`.
+  with the reported `model`, `finish_reason`, `empty` flag and `tokens`.
 
 Where it appears:
 

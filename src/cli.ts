@@ -257,6 +257,7 @@ async function scriptedChat(path: string): Promise<GenerateChat> {
         {
           model: "scripted-mock",
           finishReason: "stop",
+          empty: false,
           usage: { promptTokens: 0, completionTokens: 0, reasoningTokens: 0, totalTokens: 0 },
         },
       ],
@@ -740,6 +741,9 @@ async function runCommand(
       const truncated = report.failures.filter(
         (failure) => failure.reason === "truncated",
       ).length;
+      const budgetSkips = report.failures.filter(
+        (failure) => failure.reason === "budget",
+      ).length;
       const mutantVerdicts: MutantVerdict[] = [];
       if (!options.noMutate && report.generated.length > 0) {
         const entries = report.generated.map((entry) => ({
@@ -863,6 +867,7 @@ async function runCommand(
         models: report.models,
         providerModels: report.models,
         truncated,
+        budgetSkips,
         usageByModel: report.models.length > 0 ? report.usageByModel : {},
         testRepairs: report.testRepairs.map((test) => ({
           ...test,

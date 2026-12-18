@@ -145,6 +145,12 @@ function renderMarkdown(data) {
   if (data.runLog.length_stops > 0) {
     lines.push(`- length stops: ${data.runLog.length_stops}`);
   }
+  if (data.runLog.empty_answers > 0) {
+    lines.push(`- empty answers: ${data.runLog.empty_answers}`);
+  }
+  if (data.runLog.budget_skips > 0) {
+    lines.push(`- budget skips: ${data.runLog.budget_skips}`);
+  }
   if (data.summary.repairAttempts > 0) {
     lines.push(`- repair attempts: ${data.summary.repairAttempts}`);
     lines.push(`- repair passes: ${data.summary.repairPasses}`);

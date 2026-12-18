@@ -33,6 +33,8 @@ export interface LlmAttempt {
   /** Model the provider reported for this attempt. */
   readonly model: string;
   readonly finishReason: string | null;
+  /** True when the attempt returned no answer text. */
+  readonly empty?: boolean;
   readonly usage: LlmUsage;
 }
 
@@ -67,6 +69,12 @@ export interface ChatOptions {
    * emitting text).
    */
   readonly allowEmptyText?: boolean;
+  /**
+   * Absolute wall-clock deadline, in epoch milliseconds, for this call
+   * (including its retries). Once reached, the call stops and throws a
+   * `TimeBudgetError` instead of sending another request.
+   */
+  readonly deadlineMs?: number;
   /**
    * Key override for mocked runs and tests. The CLI leaves this unset, so
    * real requests always read the key from the environment.
@@ -119,6 +127,14 @@ export class LlmError extends Error {
     this.model = details?.model;
     this.attempts = details?.attempts;
     this.retryCount = details?.retryCount;
+  }
+}
+
+/** A generation call that ran out of its wall-clock time budget. */
+export class TimeBudgetError extends LlmError {
+  constructor(message: string, details?: LlmErrorDetails) {
+    super(message, null, details);
+    this.name = "TimeBudgetError";
   }
 }
 
@@ -197,9 +213,12 @@ export async function chatComplete(options: ChatOptions): Promise<LlmResult> {
 
   let currentMaxTokens = options.maxTokens ?? 256;
   let currentModel = model;
-  let lengthRetried = false;
+  let lowEffortRetried = false;
   let autoRetried = false;
   let fetchRetried = false;
+  const deadline = options.deadlineMs;
+  const remainingMs = (): number =>
+    deadline === undefined ? Number.POSITIVE_INFINITY : deadline - Date.now();
   const attempts: LlmAttempt[] = [];
   const totalUsage = (): LlmUsage =>
     attempts.reduce<LlmUsage>(
@@ -212,8 +231,23 @@ export async function chatComplete(options: ChatOptions): Promise<LlmResult> {
       { promptTokens: 0, completionTokens: 0, reasoningTokens: 0, totalTokens: 0 },
     );
 
+  const budgetError = (message: string, reported?: string): TimeBudgetError => {
+    const modelName =
+      reported ?? attempts[attempts.length - 1]?.model ?? undefined;
+    return new TimeBudgetError(message, {
+      usage: totalUsage(),
+      ...(modelName === undefined ? {} : { model: modelName }),
+      attempts,
+      retryCount: Math.max(0, attempts.length - 1),
+    });
+  };
+
   const started = Date.now();
   for (let attempt = 0; ; attempt += 1) {
+    const remainingBeforeRequest = remainingMs();
+    if (remainingBeforeRequest <= 0) {
+      throw budgetError("generation time budget spent before the request");
+    }
     const body = JSON.stringify({
       model: currentModel,
       messages: options.messages,
@@ -222,7 +256,7 @@ export async function chatComplete(options: ChatOptions): Promise<LlmResult> {
       // The cut-off retry sends the answer budget to the cap and asks the
       // model to spend less of it on reasoning, so more of it is left for
       // the test file itself.
-      ...(lengthRetried ? { reasoning_effort: "low" } : {}),
+      ...(lowEffortRetried ? { reasoning_effort: "low" } : {}),
     });
     let response: Response;
     try {
@@ -233,8 +267,14 @@ export async function chatComplete(options: ChatOptions): Promise<LlmResult> {
           authorization: `Bearer ${apiKey}`,
         },
         body,
+        ...(deadline === undefined
+          ? {}
+          : { signal: AbortSignal.timeout(Math.max(1, remainingBeforeRequest)) }),
       });
     } catch (error) {
+      if (deadline !== undefined && remainingMs() <= 0) {
+        throw budgetError("generation time budget spent during the request");
+      }
       const message = error instanceof Error ? error.message : String(error);
       const cause = (error as { cause?: { code?: string } }).cause?.code;
       const transient =
@@ -252,6 +292,9 @@ export async function chatComplete(options: ChatOptions): Promise<LlmResult> {
       if (transient && !fetchRetried) {
         // A transient transport failure gets one retry with backoff, at most
         // two attempts in all; the failed attempt has no usage to count.
+        if (remainingMs() <= 0) {
+          throw budgetError("generation time budget spent before the fetch retry");
+        }
         fetchRetried = true;
         log(
           `generation request failed with a transient fetch error (${message}); retrying once with backoff`,
@@ -275,60 +318,85 @@ export async function chatComplete(options: ChatOptions): Promise<LlmResult> {
       const text = data.choices?.[0]?.message?.content ?? "";
       const finishReason = data.choices?.[0]?.finish_reason ?? null;
       const reportedModel = data.model ?? currentModel;
+      const empty = text.trim().length === 0;
       attempts.push({
         model: reportedModel,
         finishReason,
+        empty,
         usage: readUsage(data),
       });
-      if (
-        finishReason === "length" &&
-        !lengthRetried &&
-        options.allowEmptyText !== true
-      ) {
-        // Output was cut off at the budget (reasoning tokens can consume
-        // part of it): retry once with the budget raised close to the cap
-        // and low reasoning effort, so a larger function fits.
-        const raised =
-          currentMaxTokens >= MAX_TOKENS_CAP
-            ? currentMaxTokens
-            : MAX_TOKENS_CAP;
-        if (raised > currentMaxTokens) {
-          lengthRetried = true;
-          log(
-            `model answer cut off at the token budget (finish_reason: length); retrying once with max_tokens=${currentMaxTokens} raised to ${raised} and low reasoning effort`,
-          );
-          currentMaxTokens = raised;
-          continue;
+      if (options.allowEmptyText !== true) {
+        const cutOff = finishReason === "length";
+        if (cutOff || empty) {
+          // Output was cut off at the budget or came back empty (reasoning
+          // tokens can consume the whole budget): retry once with the answer
+          // budget raised close to the cap and low reasoning effort, so more
+          // of it is left for the test file itself.
+          const raised =
+            currentMaxTokens >= MAX_TOKENS_CAP
+              ? currentMaxTokens
+              : MAX_TOKENS_CAP;
+          const canRaise = raised > currentMaxTokens;
+          if (!lowEffortRetried && (canRaise || empty)) {
+            if (remainingMs() <= 0) {
+              throw budgetError(
+                "generation time budget spent before the retry",
+                reportedModel,
+              );
+            }
+            lowEffortRetried = true;
+            if (cutOff) {
+              log(
+                `model answer cut off at the token budget (finish_reason: length); retrying once with max_tokens=${currentMaxTokens} raised to ${raised} and low reasoning effort`,
+              );
+            } else {
+              log(
+                `model returned an empty answer (finish_reason: ${
+                  finishReason ?? "none"
+                }); retrying once with max_tokens=${currentMaxTokens} raised to ${raised} and low reasoning effort`,
+              );
+            }
+            currentMaxTokens = raised;
+            continue;
+          }
+          if (cutOff && !empty) {
+            log(
+              `model answer cut off at the token budget (finish_reason: length); max_tokens is already at the cap (${MAX_TOKENS_CAP})`,
+            );
+          }
         }
-        log(
-          `model answer cut off at the token budget (finish_reason: length); max_tokens is already at the cap (${MAX_TOKENS_CAP})`,
-        );
-      }
-      if (text.trim().length === 0 && options.allowEmptyText !== true) {
-        if (!autoRetried) {
-          // Still empty after the raised-budget retry: one more fresh call on
-          // model auto so the route can pick another model.
-          autoRetried = true;
-          currentModel = "auto";
-          log(
-            `model returned an empty answer (finish_reason: ${
+        if (empty) {
+          if (!autoRetried) {
+            // Still empty after the raised-budget retry: one more fresh call
+            // on model auto so the route can pick another model.
+            if (remainingMs() <= 0) {
+              throw budgetError(
+                "generation time budget spent before the fresh auto call",
+                reportedModel,
+              );
+            }
+            autoRetried = true;
+            currentModel = "auto";
+            log(
+              `model returned an empty answer (finish_reason: ${
+                finishReason ?? "none"
+              }); retrying once as a fresh call with model auto`,
+            );
+            continue;
+          }
+          throw new LlmError(
+            `model returned an empty answer: text was empty (HTTP ${response.status}, finish_reason: ${
               finishReason ?? "none"
-            }); retrying once as a fresh call with model auto`,
+            })`,
+            response.status,
+            {
+              usage: totalUsage(),
+              model: reportedModel,
+              attempts,
+              retryCount: attempts.length - 1,
+            },
           );
-          continue;
         }
-        throw new LlmError(
-          `model returned an empty answer: text was empty (HTTP ${response.status}, finish_reason: ${
-            finishReason ?? "none"
-          })`,
-          response.status,
-          {
-            usage: totalUsage(),
-            model: reportedModel,
-            attempts,
-            retryCount: attempts.length - 1,
-          },
-        );
       }
       return {
         text,
@@ -344,6 +412,9 @@ export async function chatComplete(options: ChatOptions): Promise<LlmResult> {
     const status = response.status;
     const retryable = status === 429 || status >= 500;
     if (retryable && attempt < maxRetries) {
+      if (remainingMs() <= 0) {
+        throw budgetError("generation time budget spent before the HTTP retry");
+      }
       await sleep(backoffMs(attempt));
       continue;
     }

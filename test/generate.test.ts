@@ -8,7 +8,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { extractFunctions, type ChangedFunction } from "../src/functions.js";
 import {
   buildPrompt,
@@ -685,6 +685,49 @@ describe("generateTests", () => {
     },
     60_000,
   );
+});
+
+describe("per-function time budget", () => {
+  it("skips a function once its budget is spent and records the budget reason", async () => {
+    const source =
+      "export function add(a: number, b: number): number {\n  return a + b;\n}\n";
+    const root = makeRoot({ "src/alpha.ts": source });
+    const [func] = extractFunctions("src/alpha.ts", source);
+    expect(func).toBeDefined();
+
+    let clock = 1_000;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => clock);
+    let calls = 0;
+    let seenDeadline: number | undefined;
+    try {
+      const report = await generateTests(root, [func as ChangedFunction], {
+        functionBudgetMs: 50,
+        chat: async (options) => {
+          calls += 1;
+          seenDeadline = options.deadlineMs;
+          clock += 200;
+          return {
+            text: "export const broken: number = 'nope';\n",
+            model: "mock-model",
+            usage: { promptTokens: 1, completionTokens: 1, reasoningTokens: 0, totalTokens: 2 },
+            ms: 0,
+            finishReason: "stop",
+            retryCount: 0,
+            attempts: [],
+          };
+        },
+      });
+
+      expect(calls).toBe(1);
+      expect(seenDeadline).toBe(1_050);
+      expect(report.generated).toEqual([]);
+      expect(report.failures).toHaveLength(1);
+      expect(report.failures[0]?.reason).toBe("budget");
+      expect(report.failures[0]?.error).toContain("time budget");
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
 });
 
 describe("empty-answer retries in generation", () => {
