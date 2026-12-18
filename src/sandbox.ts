@@ -31,15 +31,27 @@ import { dirname, join } from "node:path";
 const HOSTS_CONTENT = "127.0.0.1 localhost\n::1 localhost\n";
 
 /**
- * Git identity for tests that create commits inside the sandbox. The
- * sandboxed environment is cleared, so git has no config of its own to read.
+ * Git identity for tests that create commits inside the sandbox, written to a
+ * temporary global config file.
+ *
+ * It is deliberately a config file and never the GIT_AUTHOR_NAME,
+ * GIT_AUTHOR_EMAIL, GIT_COMMITTER_NAME or GIT_COMMITTER_EMAIL environment
+ * variables: environment beats configuration in git's
+ * precedence, so injected variables would override a test's own identity
+ * (its repository config, `git -c`, or its own environment). With only a
+ * config-file default, the test's own identity always wins.
  */
-const SANDBOX_GIT_ENV = [
-  ["GIT_AUTHOR_NAME", "TestGap"],
-  ["GIT_AUTHOR_EMAIL", "testgap@localhost"],
-  ["GIT_COMMITTER_NAME", "TestGap"],
-  ["GIT_COMMITTER_EMAIL", "testgap@localhost"],
-] as const;
+const SANDBOX_GIT_CONFIG_CONTENT =
+  "[user]\n\tname = TestGap\n\temail = testgap@localhost\n";
+
+/** Writes (once) the sandbox git identity config and returns its path. */
+function ensureGitConfigFile(): string {
+  const path = join(tmpdir(), "testgap-sandbox-gitconfig");
+  if (!existsSync(path)) {
+    writeFileSync(path, SANDBOX_GIT_CONFIG_CONTENT, { mode: 0o644 });
+  }
+  return path;
+}
 
 /** Writes (once) the sandbox hosts file and returns its path. */
 function ensureHostsFile(): string {
@@ -108,9 +120,11 @@ export function bwrapInvocation(
   invocation.push("--setenv", "TMPDIR", workspace);
   invocation.push("--setenv", "LANG", "C.UTF-8");
   invocation.push("--setenv", "TZ", "UTC");
-  for (const [name, value] of SANDBOX_GIT_ENV) {
-    invocation.push("--setenv", name, value);
-  }
+  // The git identity is a global config file bound read-only, never
+  // GIT_AUTHOR or GIT_COMMITTER environment variables, so a test's own
+  // identity keeps precedence over TestGap's default.
+  invocation.push("--ro-bind", ensureGitConfigFile(), "/etc/testgap-gitconfig");
+  invocation.push("--setenv", "GIT_CONFIG_GLOBAL", "/etc/testgap-gitconfig");
   invocation.push(command, ...args);
   return invocation;
 }
@@ -170,6 +184,6 @@ export function sandboxEnv(workspace: string): Record<string, string> {
     LANG: "C.UTF-8",
     TZ: "UTC",
     CI: "1",
-    ...Object.fromEntries(SANDBOX_GIT_ENV),
+    GIT_CONFIG_GLOBAL: ensureGitConfigFile(),
   };
 }

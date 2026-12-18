@@ -1,3 +1,7 @@
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { bwrapInvocation, sandboxEnv } from "../src/sandbox.js";
 
@@ -41,19 +45,23 @@ describe("bwrapInvocation", () => {
     expect(hostsPath.length).toBeGreaterThan(0);
   });
 
-  it("sets a git identity and a writable HOME and TMPDIR", () => {
+  it("sets a git identity through a bound global config, never env", () => {
     const args = bwrapInvocation("/work", "/usr/bin/node", [], []);
 
     expect(args).toEqual(
       expect.arrayContaining([
         "--setenv", "HOME", "/work",
         "--setenv", "TMPDIR", "/work",
-        "--setenv", "GIT_AUTHOR_NAME", "TestGap",
-        "--setenv", "GIT_AUTHOR_EMAIL", "testgap@localhost",
-        "--setenv", "GIT_COMMITTER_NAME", "TestGap",
-        "--setenv", "GIT_COMMITTER_EMAIL", "testgap@localhost",
+        "--ro-bind", expect.any(String), "/etc/testgap-gitconfig",
+        "--setenv", "GIT_CONFIG_GLOBAL", "/etc/testgap-gitconfig",
       ]),
     );
+    // The identity never rides on GIT_AUTHOR or GIT_COMMITTER variables,
+    // which would override a test's own identity.
+    const names = args.filter((arg) =>
+      arg.startsWith("GIT_AUTHOR_") || arg.startsWith("GIT_COMMITTER_"),
+    );
+    expect(names).toEqual([]);
   });
 
   it("passes the command after the sandbox setup", () => {
@@ -69,10 +77,7 @@ describe("sandboxEnv", () => {
 
     expect(Object.keys(env).sort()).toEqual([
       "CI",
-      "GIT_AUTHOR_EMAIL",
-      "GIT_AUTHOR_NAME",
-      "GIT_COMMITTER_EMAIL",
-      "GIT_COMMITTER_NAME",
+      "GIT_CONFIG_GLOBAL",
       "HOME",
       "LANG",
       "PATH",
@@ -81,10 +86,45 @@ describe("sandboxEnv", () => {
     ]);
     expect(env["HOME"]).toBe("/work");
     expect(env["TMPDIR"]).toBe("/work");
-    expect(env["GIT_AUTHOR_NAME"]).toBe("TestGap");
-    expect(env["GIT_AUTHOR_EMAIL"]).toBe("testgap@localhost");
-    expect(env["GIT_COMMITTER_NAME"]).toBe("TestGap");
-    expect(env["GIT_COMMITTER_EMAIL"]).toBe("testgap@localhost");
+    expect(env["GIT_CONFIG_GLOBAL"]).toContain("testgap-sandbox-gitconfig");
+    expect(env["GIT_AUTHOR_NAME"]).toBeUndefined();
+    expect(env["GIT_COMMITTER_NAME"]).toBeUndefined();
     expect(JSON.stringify(env)).not.toMatch(/TOKEN|KEY|GITHUB|INPUT_/);
+  });
+
+  it("gives the sandbox a default git identity a test's own identity beats", () => {
+    const workspace = mkdtempSync(join(tmpdir(), "testgap-sandbox-git-"));
+    const path = process.env["PATH"] ?? "/usr/bin:/bin";
+    try {
+      const env = sandboxEnv(workspace);
+      // The default identity comes from the temporary global config file.
+      // Run git in the neutral workspace, not this repository, so no
+      // repo-local config competes with the sandbox's global config.
+      const own = spawnSync("git", ["var", "GIT_AUTHOR_IDENT"], {
+        cwd: workspace,
+        env: { ...env, PATH: path },
+        encoding: "utf8",
+      });
+      expect(own.status).toBe(0);
+      expect(own.stdout).toContain("TestGap <testgap@localhost>");
+
+      // A test's own environment wins over the config-file default: the
+      // identity git would actually use is the test's, not TestGap's.
+      const overridden = spawnSync("git", ["var", "GIT_AUTHOR_IDENT"], {
+        cwd: workspace,
+        env: {
+          ...env,
+          PATH: path,
+          GIT_AUTHOR_NAME: "Own",
+          GIT_AUTHOR_EMAIL: "own@example.com",
+        },
+        encoding: "utf8",
+      });
+      expect(overridden.status).toBe(0);
+      expect(overridden.stdout).toContain("Own <own@example.com>");
+      expect(overridden.stdout).not.toContain("testgap@localhost");
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+    }
   });
 });
