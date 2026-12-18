@@ -1183,28 +1183,9 @@ function isIgnorableDiagnostic(diagnostic) {
   const specifier = match?.[1] ?? "";
   return specifier.length > 0 && !specifier.startsWith(".");
 }
-function projectFileNames(root) {
-  const configPath = join3(root, "tsconfig.json");
-  if (!existsSync2(configPath)) {
-    return [];
-  }
-  const configFile = ts3.readConfigFile(configPath, ts3.sys.readFile);
-  if (configFile.error !== void 0) {
-    return [];
-  }
-  return ts3.parseJsonConfigFileContent(
-    configFile.config ?? {},
-    ts3.sys,
-    root
-  ).fileNames;
-}
 function diagnosticsFor(rootNames, options) {
   const program = ts3.createProgram({ rootNames, options });
   return ts3.getPreEmitDiagnostics(program).filter((diagnostic) => !isIgnorableDiagnostic(diagnostic));
-}
-function diagnosticKey(diagnostic) {
-  const text = ts3.flattenDiagnosticMessageText(diagnostic.messageText, "\n");
-  return `${diagnostic.file?.fileName ?? ""}:${diagnostic.code}:${text}`;
 }
 var GENERATED_TSCONFIG = "tsconfig.testgap.json";
 function testProgramInputs(root, file) {
@@ -1249,25 +1230,11 @@ function testProgramInputs(root, file) {
   }
 }
 function typeCheck(root, file) {
-  const projectOptions = projectCompilerOptions(root);
-  const baselineOptions = {
-    ...BASE_COMPILER_OPTIONS,
-    ...projectOptions ?? {},
-    noEmit: true,
-    skipLibCheck: true
-  };
   const testPath = resolve(join3(root, file));
-  const baselineFiles = projectFileNames(root).filter(
-    (name) => resolve(name) !== testPath
-  );
-  const baseline = new Set(
-    diagnosticsFor(baselineFiles, baselineOptions).map(diagnosticKey)
-  );
   const programInputs = testProgramInputs(root, file);
-  return diagnosticsFor(programInputs.rootNames, programInputs.options).filter((diagnostic) => {
-    const inTest = diagnostic.file !== void 0 && resolve(diagnostic.file.fileName) === testPath;
-    return inTest || !baseline.has(diagnosticKey(diagnostic));
-  }).map(formatDiagnostic);
+  return diagnosticsFor(programInputs.rootNames, programInputs.options).filter(
+    (diagnostic) => diagnostic.file !== void 0 && resolve(diagnostic.file.fileName) === testPath
+  ).map(formatDiagnostic);
 }
 function readSampleTest(root, override) {
   if (override !== null && override !== void 0) {

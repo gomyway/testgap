@@ -316,6 +316,62 @@ describe("typeCheck baseline gate", () => {
     expect(errors.join("\n")).toContain("broken.testgap.test.ts");
     expect(errors.join("\n")).toContain("TS2322");
   });
+
+  it("counts only diagnostics in the generated test file and ignores repo source errors", () => {
+    const root = makeRoot({
+      "tsconfig.json": JSON.stringify({
+        compilerOptions: {
+          strict: true,
+          target: "ES2023",
+          module: "NodeNext",
+          moduleResolution: "NodeNext",
+          skipLibCheck: true,
+          noEmit: true,
+        },
+        include: ["src"],
+      }),
+      "src/legacy.ts": [
+        "export function loose(input) {",
+        "  return input;",
+        "}",
+        "export function bad(o: { a: number }): number {",
+        "  return o.nope;",
+        "}",
+        "",
+      ].join("\n"),
+      ".testgap/clean.testgap.test.ts": [
+        'import { expect, it } from "vitest";',
+        'import { loose, bad } from "../src/legacy.js";',
+        "",
+        'it("uses the legacy module", () => {',
+        '  expect(typeof loose).toBe("function");',
+        "  expect(bad({ a: 1 })).toBe(1);",
+        "});",
+        "",
+      ].join("\n"),
+      ".testgap/broken.testgap.test.ts": [
+        'import { expect, it } from "vitest";',
+        'import { bad } from "../src/legacy.js";',
+        "",
+        'it("assigns the wrong type", () => {',
+        "  const wrong: string = bad({ a: 1 });",
+        "  expect(wrong).toBe('1');",
+        "});",
+        "",
+      ].join("\n"),
+    });
+
+    // TS7006 and TS2339 live in src/legacy.ts, not in the generated test.
+    expect(typeCheck(root, ".testgap/clean.testgap.test.ts")).toEqual([]);
+    // A diagnostic in the generated test file itself is counted and fails.
+    const errors = typeCheck(root, ".testgap/broken.testgap.test.ts");
+    expect(errors.length).toBeGreaterThan(0);
+    expect(errors.join("\n")).toContain("broken.testgap.test.ts");
+    expect(errors.join("\n")).toContain("TS2322");
+    expect(errors.join("\n")).not.toContain("legacy.ts");
+    expect(errors.join("\n")).not.toContain("TS7006");
+    expect(errors.join("\n")).not.toContain("TS2339");
+  });
 });
 
 describe("collectImportedTypes", () => {

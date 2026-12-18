@@ -607,23 +607,6 @@ function isIgnorableDiagnostic(diagnostic: ts.Diagnostic): boolean {
   return specifier.length > 0 && !specifier.startsWith(".");
 }
 
-/** Root file names of the analysed project, from its tsconfig when present. */
-function projectFileNames(root: string): string[] {
-  const configPath = join(root, "tsconfig.json");
-  if (!existsSync(configPath)) {
-    return [];
-  }
-  const configFile = ts.readConfigFile(configPath, ts.sys.readFile);
-  if (configFile.error !== undefined) {
-    return [];
-  }
-  return ts.parseJsonConfigFileContent(
-    configFile.config ?? {},
-    ts.sys,
-    root,
-  ).fileNames;
-}
-
 function diagnosticsFor(
   rootNames: readonly string[],
   options: ts.CompilerOptions,
@@ -634,20 +617,13 @@ function diagnosticsFor(
     .filter((diagnostic) => !isIgnorableDiagnostic(diagnostic));
 }
 
-/** Position-independent identity of one diagnostic, for baseline matching. */
-function diagnosticKey(diagnostic: ts.Diagnostic): string {
-  const text = ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n");
-  return `${diagnostic.file?.fileName ?? ""}:${diagnostic.code}:${text}`;
-}
-
 /**
  * Type-checks one generated file with the TypeScript compiler API.
  *
- * The gate is a baseline comparison: the project at head is type-checked
- * first without the generated test, then with it. Only diagnostics that are
- * new against the baseline, or that sit in the generated test file itself,
- * are reported — so pre-existing upstream type errors in the project's own
- * sources no longer reject a good generated test.
+ * Only diagnostics whose file is the generated test file itself are counted;
+ * diagnostics in the target repository's own sources (for example its
+ * pre-existing TS7006, TS2339 or TS2375 errors) are ignored, so they never
+ * reject a good generated test.
  *
  * The compiler is bundled into the build, so this works without any
  * `node_modules` of its own.
@@ -712,28 +688,14 @@ function testProgramInputs(
 }
 
 export function typeCheck(root: string, file: string): string[] {
-  const projectOptions = projectCompilerOptions(root);
-  const baselineOptions: ts.CompilerOptions = {
-    ...BASE_COMPILER_OPTIONS,
-    ...(projectOptions ?? {}),
-    noEmit: true,
-    skipLibCheck: true,
-  };
   const testPath = resolve(join(root, file));
-  const baselineFiles = projectFileNames(root).filter(
-    (name) => resolve(name) !== testPath,
-  );
-  const baseline = new Set(
-    diagnosticsFor(baselineFiles, baselineOptions).map(diagnosticKey),
-  );
   const programInputs = testProgramInputs(root, file);
   return diagnosticsFor(programInputs.rootNames, programInputs.options)
-    .filter((diagnostic) => {
-      const inTest =
+    .filter(
+      (diagnostic) =>
         diagnostic.file !== undefined &&
-        resolve(diagnostic.file.fileName) === testPath;
-      return inTest || !baseline.has(diagnosticKey(diagnostic));
-    })
+        resolve(diagnostic.file.fileName) === testPath,
+    )
     .map(formatDiagnostic);
 }
 
