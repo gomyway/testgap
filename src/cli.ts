@@ -497,21 +497,30 @@ async function runCommand(
   }
 
   const usage = analyzeUsage(root, functions);
+  // Only exported functions are test targets: a module-private function
+  // cannot be imported by a generated test, so it is skipped with a logged
+  // reason instead of being sent to the model.
   const allTargets = usage
-    .filter((entry) => !entry.tested)
+    .filter((entry) => !entry.tested && entry.function.exported !== false)
     .map((entry) => entry.function);
   const targets =
     options.maxFunctions === null
       ? allTargets
       : allTargets.slice(0, options.maxFunctions);
   // Every mapped function that is not sent to the model gets a recorded
-  // reason: it is already tested, or it fell beyond the --max-functions limit.
+  // reason: it is module-private, already tested, or beyond the
+  // --max-functions limit.
   const targetIds = new Set(targets.map((func) => func.id));
   const skipped = usage
     .filter((entry) => !targetIds.has(entry.function.id))
     .map((entry) => ({
       id: entry.function.id,
-      skip_reason: entry.tested ? "tested" : "max-functions",
+      skip_reason:
+        entry.function.exported === false
+          ? "private"
+          : entry.tested
+            ? "tested"
+            : "max-functions",
     }));
   if (command !== "functions" && command !== "analyze") {
     if (options.format === null || command === "generate") {

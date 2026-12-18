@@ -37,6 +37,13 @@ export interface ChangedFunction {
   readonly startLine: number;
   /** Last line of the declaration, 1-based. */
   readonly endLine: number;
+  /**
+   * Whether the function is reachable from outside its module: exported
+   * declarations and methods of exported classes are `true`, unexported
+   * arrow consts are `false`. Only exported functions are selected as test
+   * targets; module-private ones are skipped with a logged reason.
+   */
+  readonly exported?: boolean;
 }
 
 const SOURCE_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts"] as const;
@@ -142,6 +149,7 @@ function makeFunction(
   name: string,
   kind: FunctionKind,
   className: string | null,
+  exported: boolean,
 ): ChangedFunction {
   const span = spanOf(sourceFile, node);
   const qualified = className === null ? name : `${className}.${name}`;
@@ -153,6 +161,7 @@ function makeFunction(
     className,
     startLine: span.startLine,
     endLine: span.endLine,
+    exported,
   };
 }
 
@@ -169,7 +178,7 @@ function collectFromStatement(
       hasExportModifier(statement)
     ) {
       out.push(
-        makeFunction(file, sourceFile, statement, statement.name.text, "function", null),
+        makeFunction(file, sourceFile, statement, statement.name.text, "function", null, true),
       );
     }
     return;
@@ -178,7 +187,8 @@ function collectFromStatement(
   if (ts.isVariableStatement(statement)) {
     // Arrow-function consts are mapped whether exported or not: real code
     // often keeps the changed implementation in an unexported const such as
-    // `const deepMergeInternal = <T>(...) => ...`.
+    // `const deepMergeInternal = <T>(...) => ...`. Only exported ones are
+    // selected as test targets; unexported ones are skipped as private.
     for (const declaration of statement.declarationList.declarations) {
       const initializer = declaration.initializer;
       if (
@@ -195,6 +205,7 @@ function collectFromStatement(
             declaration.name.text,
             "arrow",
             null,
+            hasExportModifier(statement),
           ),
         );
       }
@@ -219,6 +230,7 @@ function collectFromStatement(
             member.name.text,
             "method",
             className,
+            true,
           ),
         );
       }

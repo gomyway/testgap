@@ -178,6 +178,34 @@ describe("extractFunctions", () => {
     expect(functions.every((func) => func.kind === "arrow")).toBe(true);
   });
 
+  it("marks which mapped functions are exported", () => {
+    const source = [
+      "export function pub(a: number): number {",
+      "  return a;",
+      "}",
+      "",
+      "export const exportedArrow = (a: number): number => a + 1;",
+      "",
+      "const privateArrow = (a: number): number => a - 1;",
+      "",
+      "export class Box {",
+      "  size(): number {",
+      "    return 1;",
+      "  }",
+      "}",
+      "",
+    ].join("\n");
+    const functions = extractFunctions("src/flags.ts", source);
+    const exported = new Map(
+      functions.map((func) => [func.name, func.exported ?? null]),
+    );
+
+    expect(exported.get("pub")).toBe(true);
+    expect(exported.get("exportedArrow")).toBe(true);
+    expect(exported.get("privateArrow")).toBe(false);
+    expect(exported.get("size")).toBe(true);
+  });
+
   it("does not report non-exported function declarations", () => {
     const source = "function hidden(): void {}\n";
 

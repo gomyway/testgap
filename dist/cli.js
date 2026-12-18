@@ -240,7 +240,7 @@ function spanOf(sourceFile, node) {
     endLine: lineOf(sourceFile, end)
   };
 }
-function makeFunction(file, sourceFile, node, name, kind, className) {
+function makeFunction(file, sourceFile, node, name, kind, className, exported) {
   const span = spanOf(sourceFile, node);
   const qualified = className === null ? name : `${className}.${name}`;
   return {
@@ -250,14 +250,15 @@ function makeFunction(file, sourceFile, node, name, kind, className) {
     kind,
     className,
     startLine: span.startLine,
-    endLine: span.endLine
+    endLine: span.endLine,
+    exported
   };
 }
 function collectFromStatement(file, sourceFile, statement, out) {
   if (ts.isFunctionDeclaration(statement)) {
     if (statement.name !== void 0 && statement.body !== void 0 && hasExportModifier(statement)) {
       out.push(
-        makeFunction(file, sourceFile, statement, statement.name.text, "function", null)
+        makeFunction(file, sourceFile, statement, statement.name.text, "function", null, true)
       );
     }
     return;
@@ -273,7 +274,8 @@ function collectFromStatement(file, sourceFile, statement, out) {
             declaration,
             declaration.name.text,
             "arrow",
-            null
+            null,
+            hasExportModifier(statement)
           )
         );
       }
@@ -291,7 +293,8 @@ function collectFromStatement(file, sourceFile, statement, out) {
             member,
             member.name.text,
             "method",
-            className
+            className,
+            true
           )
         );
       }
@@ -3045,12 +3048,12 @@ async function runCommand(command, options, root, diffText) {
     return 0;
   }
   const usage = analyzeUsage(root, functions);
-  const allTargets = usage.filter((entry2) => !entry2.tested).map((entry2) => entry2.function);
+  const allTargets = usage.filter((entry2) => !entry2.tested && entry2.function.exported !== false).map((entry2) => entry2.function);
   const targets = options.maxFunctions === null ? allTargets : allTargets.slice(0, options.maxFunctions);
   const targetIds = new Set(targets.map((func) => func.id));
   const skipped = usage.filter((entry2) => !targetIds.has(entry2.function.id)).map((entry2) => ({
     id: entry2.function.id,
-    skip_reason: entry2.tested ? "tested" : "max-functions"
+    skip_reason: entry2.function.exported === false ? "private" : entry2.tested ? "tested" : "max-functions"
   }));
   if (command !== "functions" && command !== "analyze") {
     if (options.format === null || command === "generate") {

@@ -378,6 +378,81 @@ describe("cli run dependency install", () => {
   );
 });
 
+describe("cli run target selection", () => {
+  it(
+    "selects only exported functions and skips private ones with a reason",
+    async () => {
+      delete process.env["FIREWORKS_API_KEY"];
+      const source = [
+        "export function pub(a: number, b: number): number {",
+        "  return pubImpl(a, b);",
+        "}",
+        "",
+        "const pubImpl = (a: number, b: number): number => a + b;",
+        "",
+      ].join("\n");
+      const root = mkdtempSync(join(tmpdir(), "testgap-cli-"));
+      temporaryRoots.push(root);
+      mkdirSync(join(root, "src"), { recursive: true });
+      writeFileSync(join(root, "src/math.ts"), source);
+      const diffPath = join(root, "pr.diff");
+      const lines = source.trimEnd().split("\n");
+      writeFileSync(
+        diffPath,
+        [
+          "diff --git a/src/math.ts b/src/math.ts",
+          "new file mode 100644",
+          "--- /dev/null",
+          "+++ b/src/math.ts",
+          `@@ -0,0 +1,${lines.length} @@`,
+          ...lines.map((line) => `+${line}`),
+          "",
+        ].join("\n"),
+      );
+      const pubTest = [
+        'import { describe, expect, it } from "vitest";',
+        'import { pub } from "../src/math.js";',
+        "",
+        'describe("pub", () => {',
+        '  it("adds through the exported caller", () => {',
+        "    expect(pub(1, 2)).toBe(3);",
+        "  });",
+        "});",
+        "",
+      ].join("\n");
+      const mockPath = join(root, "mock.json");
+      writeFileSync(
+        mockPath,
+        JSON.stringify({ responses: [chatResponse(pubTest)] }),
+      );
+
+      const code = await main([
+        "run",
+        "--diff",
+        diffPath,
+        "--root",
+        root,
+        "--mock",
+        mockPath,
+      ]);
+
+      expect(code).toBe(0);
+      // Only the exported function went to the model; the private arrow is
+      // skipped with a logged reason and never gets a generated test.
+      expect(stdout()).toContain("skipped src/math.ts#pubImpl (private)");
+      expect(stdout()).not.toContain("wrote .testgap/pubImpl");
+      expect(stdout()).toContain("1 generated");
+      const logLine = stdout()
+        .split("\n")
+        .find((line) => line.startsWith("{"));
+      expect(JSON.parse(logLine ?? "{}")).toMatchObject({
+        skipped: [{ id: "src/math.ts#pubImpl", skip_reason: "private" }],
+      });
+    },
+    120_000,
+  );
+});
+
 describe("cli run skips", () => {
   it(
     "prints and records why a tested function is not sent to the model",
