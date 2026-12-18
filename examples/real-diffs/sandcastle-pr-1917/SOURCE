@@ -1,0 +1,23 @@
+repo: mattpocock/sandcastle
+pr: 1917
+title: fix: stop a stalled origin fetch on worktree reuse instead of timing out
+url: https://github.com/mattpocock/sandcastle/pull/1917
+license: MIT (GitHub API /license)
+merged_at: 2026-12-17T12:07:43Z (GitHub API)
+base: eddd8317ad25059480a8ef80a26a82a001cc8291 (first parent of the merge commit; single parent, squash merge)
+head: 2311bc7fdc5930b18eea7e5153a73ad9a7d77f04 (merge commit)
+root: repo root (diff taken with git diff --relative)
+selection: package-lock.json at root; no pnpm-lock.yaml, pnpm-workspace.yaml, lerna.json, nx.json, turbo.json; no workspaces field
+function: exported hostGitOutput in src/hostGit.ts (body changed: spawnGit -> runGit with stall timeout options)
+untested at base (git grep hostGitOutput in tests/ and src/*.test.ts): 0
+run host node v24.13.0; deps: npm ci --ignore-scripts (repo uses vitest)
+prelaunch clone_sha=13b183d56851735ccbd67d3c690a92d1ff1e5357 Prune failing it() cases from a generated test and keep the passing remainder
+prelaunch base_ancestor=MISSING
+prelaunch npm_ci_rc=0
+prelaunch build_rc=0
+prelaunch check1 first_parent=eddd8317ad25059480a8ef80a26a82a001cc8291 recorded_base=eddd8317ad25059480a8ef80a26a82a001cc8291
+prelaunch check_files tracked_files=756
+prelaunch check_files=PASS
+prelaunch check1=PASS
+prelaunch check2 changed_exported_lines=1
+prelaunch check2=PASS

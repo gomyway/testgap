@@ -1,0 +1,18 @@
+status: LIVE run recorded (kept at least one test)
+commit: 13b183d56851735ccbd67d3c690a92d1ff1e5357
+run: live-fresh-1218l (sandcastle PR 1917)
+run window: 2026-12-18T21:49:45Z to 2026-12-18T21:51:35Z
+functions mapped: 12
+targets: 2
+tests generated: 2
+passing on head: 11
+verified: 1
+mutants caught: 2 of 2 (mutationScore 1)
+failed baseline: 1 (.testgap/getCurrentBranch.testgap.test.ts)
+dropped tests: 0
+repair attempts: 1, repair passes: 1, repaired: 1
+models reported: glm-5p3, deepseek-v4p1-flash-1214
+tokens: 28434
+note: the expected "1 file dropped after failing on head" is recorded by
+this run as 1 failed baseline (getCurrentBranch.testgap.test.ts) and
+droppedTests 0; all other figures match.
