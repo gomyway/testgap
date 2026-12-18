@@ -116,12 +116,12 @@ describe("sandboxEnv", () => {
           ...env,
           PATH: path,
           GIT_AUTHOR_NAME: "Own",
-          GIT_AUTHOR_EMAIL: "own@example.com",
+          GIT_AUTHOR_EMAIL: "own@localhost",
         },
         encoding: "utf8",
       });
       expect(overridden.status).toBe(0);
-      expect(overridden.stdout).toContain("Own <own@example.com>");
+      expect(overridden.stdout).toContain("Own <own@localhost>");
       expect(overridden.stdout).not.toContain("testgap@localhost");
     } finally {
       rmSync(workspace, { recursive: true, force: true });
