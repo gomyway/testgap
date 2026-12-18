@@ -320,6 +320,23 @@ function intersectsRanges(func, ranges) {
     (range) => range.start <= func.endLine && func.startLine <= range.end
   );
 }
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+function exportedCallerOf(source, func) {
+  const lines = source.split(/\r?\n/);
+  const callPattern = new RegExp(`\\b${escapeRegExp(func.name)}\\s*\\(`);
+  for (const candidate of extractFunctions(func.file, source)) {
+    if (candidate.exported === false || candidate.id === func.id) {
+      continue;
+    }
+    const body = lines.slice(candidate.startLine - 1, candidate.endLine).join("\n");
+    if (callPattern.test(body)) {
+      return candidate;
+    }
+  }
+  return null;
+}
 function changedFunctions(root, diff) {
   const found = [];
   for (const file of diff) {
@@ -3067,18 +3084,71 @@ async function runCommand(command, options, root, diffText) {
     return 0;
   }
   const usage = analyzeUsage(root, functions);
-  const allTargets = usage.filter((entry2) => !entry2.tested && entry2.function.exported !== false).map((entry2) => entry2.function);
+  const testedIds = new Set(
+    usage.filter((entry2) => entry2.tested).map((entry2) => entry2.function.id)
+  );
+  const moduleSources = /* @__PURE__ */ new Map();
+  const privatePlan = /* @__PURE__ */ new Map();
+  for (const entry2 of usage) {
+    const func = entry2.function;
+    if (entry2.tested || func.exported !== false) {
+      continue;
+    }
+    let source = moduleSources.get(func.file);
+    if (source === void 0) {
+      try {
+        source = readFileSync6(join9(root, func.file), "utf8");
+      } catch {
+        source = "";
+      }
+      moduleSources.set(func.file, source);
+    }
+    if (source.length === 0) {
+      continue;
+    }
+    const caller = exportedCallerOf(source, func);
+    if (caller !== null) {
+      privatePlan.set(func.id, {
+        caller,
+        callerTested: testedIds.has(caller.id)
+      });
+    }
+  }
+  const targetList = usage.filter((entry2) => !entry2.tested && entry2.function.exported !== false).map((entry2) => entry2.function);
+  for (const plan of privatePlan.values()) {
+    if (!plan.callerTested) {
+      targetList.push(plan.caller);
+    }
+  }
+  const allTargets = [
+    ...new Map(targetList.map((func) => [func.id, func])).values()
+  ];
   const targets = options.maxFunctions === null ? allTargets : allTargets.slice(0, options.maxFunctions);
   const targetIds = new Set(targets.map((func) => func.id));
-  const skipped = usage.filter((entry2) => !targetIds.has(entry2.function.id)).map((entry2) => ({
-    id: entry2.function.id,
-    skip_reason: entry2.function.exported === false ? "private" : entry2.tested ? "tested" : "max-functions"
-  }));
+  const skipped = usage.filter((entry2) => {
+    if (targetIds.has(entry2.function.id)) {
+      return false;
+    }
+    const plan = privatePlan.get(entry2.function.id);
+    return plan === void 0 || plan.callerTested || !targetIds.has(plan.caller.id);
+  }).map((entry2) => {
+    const plan = privatePlan.get(entry2.function.id);
+    const skip_reason = entry2.function.exported === false ? plan === void 0 ? "private" : plan.callerTested ? "tested" : "max-functions" : entry2.tested ? "tested" : "max-functions";
+    return { id: entry2.function.id, skip_reason };
+  });
   if (command !== "functions" && command !== "analyze") {
     if (options.format === null || command === "generate") {
       for (const skip of skipped) {
         process.stdout.write(`skipped ${skip.id} (${skip.skip_reason})
 `);
+      }
+      for (const [privateId, plan] of privatePlan) {
+        if (!plan.callerTested && targetIds.has(plan.caller.id)) {
+          process.stdout.write(
+            `testing ${privateId} through exported caller ${plan.caller.id}
+`
+          );
+        }
       }
     }
   }

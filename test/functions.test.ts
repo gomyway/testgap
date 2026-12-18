@@ -12,9 +12,11 @@ import { describe, expect, it } from "vitest";
 import { parseUnifiedDiff } from "../src/diff.js";
 import {
   changedFunctions,
+  exportedCallerOf,
   extractFunctions,
   intersectsRanges,
   isTestSupportFile,
+  type ChangedFunction,
 } from "../src/functions.js";
 
 const fixtureRoot = fileURLToPath(new URL("../fixtures/basic/head", import.meta.url));
@@ -204,6 +206,36 @@ describe("extractFunctions", () => {
     expect(exported.get("exportedArrow")).toBe(true);
     expect(exported.get("privateArrow")).toBe(false);
     expect(exported.get("size")).toBe(true);
+  });
+
+  it("finds the exported caller of a module-private function", () => {
+    const source = [
+      "export function pub(a: number, b: number): number {",
+      "  return helper(a, b);",
+      "}",
+      "",
+      "const helper = (a: number, b: number): number => a + b;",
+      "",
+      "const orphan = (a: number): number => a - 1;",
+      "",
+      "export const exportedArrow = (a: number): number => helper(a, 1);",
+      "",
+    ].join("\n");
+    const functions = extractFunctions("src/route.ts", source);
+    const helper = functions.find((func) => func.name === "helper");
+    const orphan = functions.find((func) => func.name === "orphan");
+    expect(helper?.exported).toBe(false);
+    expect(orphan?.exported).toBe(false);
+
+    // The first exported caller in source order wins.
+    expect(exportedCallerOf(source, helper as ChangedFunction)?.id).toBe(
+      "src/route.ts#pub",
+    );
+    // No exported function calls the orphan.
+    expect(exportedCallerOf(source, orphan as ChangedFunction)).toBeNull();
+    // An exported function has no caller to route through.
+    const pub = functions.find((func) => func.name === "pub");
+    expect(exportedCallerOf(source, pub as ChangedFunction)).toBeNull();
   });
 
   it("does not report non-exported function declarations", () => {

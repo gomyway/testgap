@@ -267,6 +267,38 @@ export function intersectsRanges(
   );
 }
 
+/** Escapes a name for use in a word-boundary regular expression. */
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Finds an exported function in the same module that calls `func`, so a
+ * changed module-private function can be tested through its exported caller.
+ *
+ * Returns the caller's `ChangedFunction`, or null when no exported function
+ * in the module calls it. The first exported caller in source order wins.
+ */
+export function exportedCallerOf(
+  source: string,
+  func: ChangedFunction,
+): ChangedFunction | null {
+  const lines = source.split(/\r?\n/);
+  const callPattern = new RegExp(`\\b${escapeRegExp(func.name)}\\s*\\(`);
+  for (const candidate of extractFunctions(func.file, source)) {
+    if (candidate.exported === false || candidate.id === func.id) {
+      continue;
+    }
+    const body = lines
+      .slice(candidate.startLine - 1, candidate.endLine)
+      .join("\n");
+    if (callPattern.test(body)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
 /**
  * Returns the exported functions the diff touches, read from the new side of
  * each changed file under `root`.

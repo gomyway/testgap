@@ -18,7 +18,11 @@ import { readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseUnifiedDiff } from "./diff.js";
-import { changedFunctions } from "./functions.js";
+import {
+  changedFunctions,
+  exportedCallerOf,
+  type ChangedFunction,
+} from "./functions.js";
 import { generateTests, type GenerateChat } from "./generate.js";
 import {
   gitDiff,
@@ -497,35 +501,95 @@ async function runCommand(
   }
 
   const usage = analyzeUsage(root, functions);
-  // Only exported functions are test targets: a module-private function
-  // cannot be imported by a generated test, so it is skipped with a logged
-  // reason instead of being sent to the model.
-  const allTargets = usage
+  // Only exported functions are test targets. A changed module-private
+  // function cannot be imported by a generated test, so it is tested
+  // through an exported caller that calls it; without such a caller it is
+  // skipped with a logged reason.
+  const testedIds = new Set(
+    usage.filter((entry) => entry.tested).map((entry) => entry.function.id),
+  );
+  const moduleSources = new Map<string, string>();
+  const privatePlan = new Map<
+    string,
+    { caller: ChangedFunction; callerTested: boolean }
+  >();
+  for (const entry of usage) {
+    const func = entry.function;
+    if (entry.tested || func.exported !== false) {
+      continue;
+    }
+    let source = moduleSources.get(func.file);
+    if (source === undefined) {
+      try {
+        source = readFileSync(join(root, func.file), "utf8");
+      } catch {
+        source = "";
+      }
+      moduleSources.set(func.file, source);
+    }
+    if (source.length === 0) {
+      continue;
+    }
+    const caller = exportedCallerOf(source, func);
+    if (caller !== null) {
+      privatePlan.set(func.id, {
+        caller,
+        callerTested: testedIds.has(caller.id),
+      });
+    }
+  }
+  const targetList: ChangedFunction[] = usage
     .filter((entry) => !entry.tested && entry.function.exported !== false)
     .map((entry) => entry.function);
+  for (const plan of privatePlan.values()) {
+    if (!plan.callerTested) {
+      targetList.push(plan.caller);
+    }
+  }
+  const allTargets = [
+    ...new Map(targetList.map((func) => [func.id, func])).values(),
+  ];
   const targets =
     options.maxFunctions === null
       ? allTargets
       : allTargets.slice(0, options.maxFunctions);
-  // Every mapped function that is not sent to the model gets a recorded
-  // reason: it is module-private, already tested, or beyond the
-  // --max-functions limit.
   const targetIds = new Set(targets.map((func) => func.id));
+  // Every mapped function that is not exercised directly or through an
+  // exported caller gets a recorded reason: module-private (no exported
+  // caller), already tested, or beyond the --max-functions limit.
   const skipped = usage
-    .filter((entry) => !targetIds.has(entry.function.id))
-    .map((entry) => ({
-      id: entry.function.id,
-      skip_reason:
+    .filter((entry) => {
+      if (targetIds.has(entry.function.id)) {
+        return false;
+      }
+      const plan = privatePlan.get(entry.function.id);
+      return plan === undefined || plan.callerTested || !targetIds.has(plan.caller.id);
+    })
+    .map((entry) => {
+      const plan = privatePlan.get(entry.function.id);
+      const skip_reason =
         entry.function.exported === false
-          ? "private"
+          ? plan === undefined
+            ? "private"
+            : plan.callerTested
+              ? "tested"
+              : "max-functions"
           : entry.tested
             ? "tested"
-            : "max-functions",
-    }));
+            : "max-functions";
+      return { id: entry.function.id, skip_reason };
+    });
   if (command !== "functions" && command !== "analyze") {
     if (options.format === null || command === "generate") {
       for (const skip of skipped) {
         process.stdout.write(`skipped ${skip.id} (${skip.skip_reason})\n`);
+      }
+      for (const [privateId, plan] of privatePlan) {
+        if (!plan.callerTested && targetIds.has(plan.caller.id)) {
+          process.stdout.write(
+            `testing ${privateId} through exported caller ${plan.caller.id}\n`,
+          );
+        }
       }
     }
   }
