@@ -27,6 +27,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, sep } from "node:path";
+import * as ts from "typescript";
 import { maxOldSpaceMb } from "./config.js";
 import { modulesDirectory, vitestBin } from "./deps.js";
 import type { ChangedFunction } from "./functions.js";
@@ -671,12 +672,105 @@ export function baselineOutputExcerpt(output: string): string {
   return clean.split(/\r?\n/).slice(0, BASELINE_OUTPUT_LINES).join("\n");
 }
 
+/**
+ * Deletes only the failing `it()`/`test()` cases named in the Vitest report
+ * from a generated test file, leaving the rest untouched.
+ */
+export function pruneFailingTests(
+  source: string,
+  failingNames: readonly string[],
+): { source: string; removed: string[] } {
+  const failing = new Set(failingNames);
+  const sourceFile = ts.createSourceFile(
+    "testgap.test.ts",
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS,
+  );
+  const removals: { start: number; end: number }[] = [];
+  const removed: string[] = [];
+  const callName = (node: ts.Expression): string | null => {
+    if (ts.isIdentifier(node)) {
+      return node.text;
+    }
+    if (
+      ts.isPropertyAccessExpression(node) &&
+      ts.isIdentifier(node.expression)
+    ) {
+      return `${node.expression.text}.${node.name.text}`;
+    }
+    return null;
+  };
+  const literalText = (node: ts.Expression | undefined): string | null => {
+    if (node === undefined) {
+      return null;
+    }
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
+      return node.text;
+    }
+    return null;
+  };
+  const visitStatements = (
+    statements: readonly ts.Statement[],
+    describeTitles: readonly string[],
+  ): void => {
+    for (const statement of statements) {
+      if (!ts.isExpressionStatement(statement)) {
+        continue;
+      }
+      const call = statement.expression;
+      if (!ts.isCallExpression(call)) {
+        continue;
+      }
+      const name = callName(call.expression);
+      if (name === null) {
+        continue;
+      }
+      const title = literalText(call.arguments[0]);
+      if (title === null) {
+        continue;
+      }
+      const fullName = [...describeTitles, title].join(" > ");
+      if (name === "it" || name === "test") {
+        if (failing.has(fullName)) {
+          removals.push({
+            start: statement.getFullStart(),
+            end: statement.getEnd(),
+          });
+          removed.push(fullName);
+        }
+      } else if (name === "describe") {
+        const body = call.arguments[1];
+        if (
+          body !== undefined &&
+          (ts.isArrowFunction(body) || ts.isFunctionExpression(body)) &&
+          ts.isBlock(body.body)
+        ) {
+          visitStatements(body.body.statements, [...describeTitles, title]);
+        }
+      }
+    }
+  };
+  visitStatements(sourceFile.statements, []);
+  if (removals.length === 0) {
+    return { source, removed: [] };
+  }
+  let updated = source;
+  for (const range of removals.sort((left, right) => right.start - left.start)) {
+    updated = updated.slice(0, range.start) + updated.slice(range.end);
+  }
+  return { source: updated, removed };
+}
+
 /** Result of checking one generated test file against its function's mutants. */
 export interface MutationOutcome {
   readonly functionId: string;
   readonly testFile: string;
   /** Whether the test passed on the unmutated module. */
   readonly baselinePassed: boolean;
+  /** Failing it() cases removed from the file before the baseline passed. */
+  readonly pruned?: readonly string[];
   /** First lines of the baseline Vitest output, when the baseline failed. */
   readonly baselineOutput?: string;
   readonly mutants: readonly Mutant[];
@@ -712,7 +806,7 @@ export function verifyInWorkspace(
     const modulePath = join(workspace, entry.func.file);
     const original = readFileSync(modulePath, "utf8");
 
-    const baseline = runInWorkspace(workspace, [entry.testFile], options);
+    let baseline = runInWorkspace(workspace, [entry.testFile], options);
     if (baseline.runnerConfigError !== null) {
       outcomes.push({
         functionId: entry.func.id,
@@ -727,6 +821,39 @@ export function verifyInWorkspace(
       });
       continue;
     }
+    const originalOutput = baseline.output;
+    let pruned: string[] = [];
+    const initiallyPassed =
+      baseline.ok && baseline.passed > 0 && baseline.failed === 0;
+    if (!initiallyPassed && baseline.failed > 0) {
+      // Delete only the failing it() cases named in the report, then re-run;
+      // the passing remainder goes on to the mutation check.
+      const failingNames = baseline.results
+        .filter((result) => result.status === "failed")
+        .map((result) => result.name);
+      const testPath = join(workspace, entry.testFile);
+      const result = pruneFailingTests(readFileSync(testPath, "utf8"), failingNames);
+      if (result.removed.length > 0) {
+        writeFileSync(testPath, result.source);
+        pruned = result.removed;
+        baseline = runInWorkspace(workspace, [entry.testFile], options);
+        if (baseline.runnerConfigError !== null) {
+          outcomes.push({
+            functionId: entry.func.id,
+            testFile: entry.testFile,
+            baselinePassed: false,
+            ...(pruned.length > 0 ? { pruned } : {}),
+            mutants: [],
+            killed: [],
+            survived: [],
+            verified: false,
+            errors: [],
+            runnerConfigError: baseline.runnerConfigError,
+          });
+          continue;
+        }
+      }
+    }
     const baselinePassed =
       baseline.ok && baseline.passed > 0 && baseline.failed === 0;
     if (!baselinePassed) {
@@ -734,7 +861,8 @@ export function verifyInWorkspace(
         functionId: entry.func.id,
         testFile: entry.testFile,
         baselinePassed: false,
-        baselineOutput: baselineOutputExcerpt(baseline.output),
+        ...(pruned.length > 0 ? { pruned } : {}),
+        baselineOutput: baselineOutputExcerpt(originalOutput),
         mutants: [],
         killed: [],
         survived: [],
@@ -773,6 +901,7 @@ export function verifyInWorkspace(
       functionId: entry.func.id,
       testFile: entry.testFile,
       baselinePassed: true,
+      ...(pruned.length > 0 ? { pruned } : {}),
       mutants,
       killed,
       survived,

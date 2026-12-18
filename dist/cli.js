@@ -1940,6 +1940,7 @@ import {
 } from "fs";
 import { tmpdir as tmpdir3 } from "os";
 import { basename as basename2, dirname as dirname5, join as join8, relative as relative3, sep as sep3 } from "path";
+import * as ts5 from "typescript";
 
 // src/mutate.ts
 import * as ts4 from "typescript";
@@ -2645,12 +2646,85 @@ function baselineOutputExcerpt(output) {
   const clean = output.replace(/\u001b\[[0-9;]*m/g, "");
   return clean.split(/\r?\n/).slice(0, BASELINE_OUTPUT_LINES).join("\n");
 }
+function pruneFailingTests(source, failingNames) {
+  const failing = new Set(failingNames);
+  const sourceFile = ts5.createSourceFile(
+    "testgap.test.ts",
+    source,
+    ts5.ScriptTarget.Latest,
+    true,
+    ts5.ScriptKind.TS
+  );
+  const removals = [];
+  const removed = [];
+  const callName = (node) => {
+    if (ts5.isIdentifier(node)) {
+      return node.text;
+    }
+    if (ts5.isPropertyAccessExpression(node) && ts5.isIdentifier(node.expression)) {
+      return `${node.expression.text}.${node.name.text}`;
+    }
+    return null;
+  };
+  const literalText = (node) => {
+    if (node === void 0) {
+      return null;
+    }
+    if (ts5.isStringLiteral(node) || ts5.isNoSubstitutionTemplateLiteral(node)) {
+      return node.text;
+    }
+    return null;
+  };
+  const visitStatements = (statements, describeTitles) => {
+    for (const statement of statements) {
+      if (!ts5.isExpressionStatement(statement)) {
+        continue;
+      }
+      const call = statement.expression;
+      if (!ts5.isCallExpression(call)) {
+        continue;
+      }
+      const name = callName(call.expression);
+      if (name === null) {
+        continue;
+      }
+      const title = literalText(call.arguments[0]);
+      if (title === null) {
+        continue;
+      }
+      const fullName = [...describeTitles, title].join(" > ");
+      if (name === "it" || name === "test") {
+        if (failing.has(fullName)) {
+          removals.push({
+            start: statement.getFullStart(),
+            end: statement.getEnd()
+          });
+          removed.push(fullName);
+        }
+      } else if (name === "describe") {
+        const body = call.arguments[1];
+        if (body !== void 0 && (ts5.isArrowFunction(body) || ts5.isFunctionExpression(body)) && ts5.isBlock(body.body)) {
+          visitStatements(body.body.statements, [...describeTitles, title]);
+        }
+      }
+    }
+  };
+  visitStatements(sourceFile.statements, []);
+  if (removals.length === 0) {
+    return { source, removed: [] };
+  }
+  let updated = source;
+  for (const range of removals.sort((left, right) => right.start - left.start)) {
+    updated = updated.slice(0, range.start) + updated.slice(range.end);
+  }
+  return { source: updated, removed };
+}
 function verifyInWorkspace(workspace, entries, options = {}) {
   const outcomes = [];
   for (const entry2 of entries) {
     const modulePath = join8(workspace, entry2.func.file);
     const original = readFileSync5(modulePath, "utf8");
-    const baseline = runInWorkspace(workspace, [entry2.testFile], options);
+    let baseline = runInWorkspace(workspace, [entry2.testFile], options);
     if (baseline.runnerConfigError !== null) {
       outcomes.push({
         functionId: entry2.func.id,
@@ -2665,13 +2739,42 @@ function verifyInWorkspace(workspace, entries, options = {}) {
       });
       continue;
     }
+    const originalOutput = baseline.output;
+    let pruned = [];
+    const initiallyPassed = baseline.ok && baseline.passed > 0 && baseline.failed === 0;
+    if (!initiallyPassed && baseline.failed > 0) {
+      const failingNames = baseline.results.filter((result2) => result2.status === "failed").map((result2) => result2.name);
+      const testPath = join8(workspace, entry2.testFile);
+      const result = pruneFailingTests(readFileSync5(testPath, "utf8"), failingNames);
+      if (result.removed.length > 0) {
+        writeFileSync3(testPath, result.source);
+        pruned = result.removed;
+        baseline = runInWorkspace(workspace, [entry2.testFile], options);
+        if (baseline.runnerConfigError !== null) {
+          outcomes.push({
+            functionId: entry2.func.id,
+            testFile: entry2.testFile,
+            baselinePassed: false,
+            ...pruned.length > 0 ? { pruned } : {},
+            mutants: [],
+            killed: [],
+            survived: [],
+            verified: false,
+            errors: [],
+            runnerConfigError: baseline.runnerConfigError
+          });
+          continue;
+        }
+      }
+    }
     const baselinePassed = baseline.ok && baseline.passed > 0 && baseline.failed === 0;
     if (!baselinePassed) {
       outcomes.push({
         functionId: entry2.func.id,
         testFile: entry2.testFile,
         baselinePassed: false,
-        baselineOutput: baselineOutputExcerpt(baseline.output),
+        ...pruned.length > 0 ? { pruned } : {},
+        baselineOutput: baselineOutputExcerpt(originalOutput),
         mutants: [],
         killed: [],
         survived: [],
@@ -2705,6 +2808,7 @@ function verifyInWorkspace(workspace, entries, options = {}) {
       functionId: entry2.func.id,
       testFile: entry2.testFile,
       baselinePassed: true,
+      ...pruned.length > 0 ? { pruned } : {},
       mutants,
       killed,
       survived,
@@ -3382,6 +3486,15 @@ async function runCommand(command, options, root, diffText) {
             file: outcome.testFile,
             outcome: outcome.runnerConfigError !== null ? "runner config error" : !outcome.baselinePassed ? "failed baseline" : outcome.verified ? "verified" : outcome.mutants.length === 0 ? "dropped: no mutants" : "dropped: survived mutants"
           });
+          if (outcome.pruned !== void 0 && outcome.pruned.length > 0) {
+            runLog?.append({
+              event: "pruned",
+              time: (/* @__PURE__ */ new Date()).toISOString(),
+              function: outcome.functionId,
+              file: outcome.testFile,
+              removed: outcome.pruned
+            });
+          }
           if (outcome.runnerConfigError === null && !outcome.baselinePassed) {
             const output = outcome.baselineOutput ?? "";
             baselineFailures.push({ file: outcome.testFile, output });

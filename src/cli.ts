@@ -845,6 +845,15 @@ async function runCommand(
                     ? "dropped: no mutants"
                     : "dropped: survived mutants",
           });
+          if (outcome.pruned !== undefined && outcome.pruned.length > 0) {
+            runLog?.append({
+              event: "pruned",
+              time: new Date().toISOString(),
+              function: outcome.functionId,
+              file: outcome.testFile,
+              removed: outcome.pruned,
+            });
+          }
           if (
             outcome.runnerConfigError === null &&
             !outcome.baselinePassed

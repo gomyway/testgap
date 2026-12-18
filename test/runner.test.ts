@@ -3,6 +3,7 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   readdirSync,
   rmSync,
   writeFileSync,
@@ -11,12 +12,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { modulesDirectory, vitestBin } from "../src/deps.js";
+import { extractFunctions, type ChangedFunction } from "../src/functions.js";
 import {
   createWorkspace,
   DependencyInstallError,
   installProjectDependencies,
   parseReport,
+  pruneFailingTests,
+  removeWorkspace,
   runTests,
+  verifyInWorkspace,
   workspaceVitestBin,
   type SpawnSyncLike,
 } from "../src/runner.js";
@@ -61,6 +66,23 @@ const MIXED_TEST = [
   "});",
   "",
 ].join("\n");
+
+describe("pruneFailingTests", () => {
+  it("removes only the failing it() cases and keeps the passing ones", () => {
+    const source = [
+      'import { expect, it } from "vitest";',
+      'it("passes", () => { expect(1).toBe(1); });',
+      'it("fails", () => { expect(1).toBe(2); });',
+      "",
+    ].join("\n");
+
+    const pruned = pruneFailingTests(source, ["fails"]);
+
+    expect(pruned.removed).toEqual(["fails"]);
+    expect(pruned.source).toContain('it("passes"');
+    expect(pruned.source).not.toContain('it("fails"');
+  });
+});
 
 describe("workspaceVitestBin", () => {
   it("uses the workspace node_modules/.bin/vitest and falls back to the bundled binary", () => {
@@ -352,6 +374,48 @@ describe("runTests", () => {
       );
       expect(report.ok).toBe(false);
       expect(report.exitCode).not.toBe(0);
+    },
+    60_000,
+  );
+});
+
+describe("per-test baseline pruning", () => {
+  it(
+    "prunes failing it() cases and sends the passing remainder to the mutation check",
+    () => {
+      const source =
+        "export function add(a: number, b: number): number {\n  return a + b;\n}\n";
+      const root = makeRoot({
+        "src/math.ts": source,
+        ".testgap/add.testgap.test.ts": [
+          'import { expect, it } from "vitest";',
+          'import { add } from "../src/math.js";',
+          'it("adds", () => { expect(add(1, 2)).toBe(3); });',
+          'it("fails on head", () => { expect(add(1, 2)).toBe(4); });',
+          "",
+        ].join("\n"),
+      });
+      const [func] = extractFunctions("src/math.ts", source);
+      const workspace = createWorkspace(root);
+      try {
+        const outcomes = verifyInWorkspace(
+          workspace,
+          [{ func: func as ChangedFunction, testFile: ".testgap/add.testgap.test.ts" }],
+          { allowUnsandboxed: true },
+        );
+        const outcome = outcomes[0];
+        expect(outcome?.baselinePassed).toBe(true);
+        expect(outcome?.pruned).toEqual(["fails on head"]);
+        expect(outcome?.verified).toBe(true);
+        const remaining = readFileSync(
+          join(workspace, ".testgap/add.testgap.test.ts"),
+          "utf8",
+        );
+        expect(remaining).toContain('it("adds"');
+        expect(remaining).not.toContain("fails on head");
+      } finally {
+        removeWorkspace(workspace);
+      }
     },
     60_000,
   );
