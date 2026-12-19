@@ -42,6 +42,8 @@ it only as a placeholder.
 
 ## Quickstart
 
+Requires Node 22 or newer.
+
 ```sh
 # try the CLI from GitHub without installing anything
 npx --yes github:gomyway/testgap --help
