@@ -104,34 +104,26 @@ the provider-reported model id.
 
 ### CLI
 
-The package is not on the npm registry. Install it from the GitHub
-repository in one command:
-
-```sh
-npm install -g "$(npm pack github:gomyway/testgap | tail -1)"
-```
-
-`npm pack` fetches the repository over git, runs the package's `prepare` step
-(the compiled `dist/` is committed, so the step rebuilds only when it is
-missing), and the install resolves all dependencies from the resulting
-tarball. Verified: installed this way into a temporary npm prefix,
-`testgap --help` prints its usage.
-
-From a clone instead:
+The package is not on the npm registry. From a clone, install the
+dependencies and run it with `npx` without a global install:
 
 ```sh
 git clone https://github.com/gomyway/testgap.git
 cd testgap
-npm ci
-npm install -g .
+npm install
+npx testgap --help
 ```
 
-(The global command links into the clone, so keep the directory around.)
+`npm install` installs the dependencies and runs the package's `prepare` step
+(the compiled `dist/` is committed, so the step rebuilds only when it is
+missing); `npx testgap` runs the local CLI from the clone. Keep the clone
+directory around.
 
-Then, from a checkout of the repository you want to analyse:
+Then, from a checkout of the repository you want to analyse, run the CLI
+from your TestGap clone (substituting the clone's path):
 
 ```sh
-testgap run --model auto --base origin/main --head HEAD --format md
+npx --prefix /path/to/testgap testgap run --model auto --base origin/main --head HEAD --format md
 ```
 
 Real model runs need a Fireworks API key in the environment: put it in your
