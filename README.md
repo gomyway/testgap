@@ -12,6 +12,40 @@ the pull request head and fail on a mutated copy.
 
 TestGap is for developers and reviewers who merge pull requests and want to know which changed functions lack tests; see [`docs/business-value.md`](docs/business-value.md) for who adopts it and what they save, and [`docs/adopt.md`](docs/adopt.md) for how a team adopts TestGap in a repository.
 
+## Business value
+
+A startup team adopts TestGap to keep untested pull-request changes from
+merging. For each pull request, TestGap maps the TypeScript functions the
+diff touches, writes Vitest regression tests for the changed functions that
+have no test, runs them on the pull request head, and keeps only the tests
+that pass on head and fail on a mutated copy of the function. The team gains
+regression tests for the functions a PR touches without asking the author
+to write them by hand, fewer untested changes merged, and less reviewer time
+spent chasing tests. A test that survives mutation is evidence it would
+notice broken behaviour, not just that lines ran.
+
+## Market readiness
+
+TestGap fits the pull-request workflow a startup already uses: add the
+GitHub Action to the repository and it runs on each pull request, checks out
+the base and head commits, and comments a single sticky report with the kept
+tests, dropped tests and run details. No change to the repository's source
+or test setup is needed. A team can install the GitHub Action today from the
+published repository using the exact lines in
+[`examples/testgap.yml`](examples/testgap.yml):
+
+```yaml
+- uses: gomyway/testgap@public-main
+  with:
+    fireworks-api-key: ${{ secrets.FIREWORKS_API_KEY }}
+    model: auto
+    github-token: ${{ secrets.GITHUB_TOKEN }}
+```
+
+Add `FIREWORKS_API_KEY` as a repository secret; the workflow file references
+it only as a placeholder. The CLI can also be tried without installing
+anything with the command in Quickstart below.
+
 ## Quickstart
 
 ```sh

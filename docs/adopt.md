@@ -4,6 +4,26 @@ This guide is for a team adding TestGap to a TypeScript repository that
 reviews pull requests. It takes one workflow file and one repository secret;
 no code change to the repository is required.
 
+## Why a startup team adopts TestGap
+
+TestGap keeps untested pull-request changes from merging. It maps the
+TypeScript functions a pull request touches, generates Vitest regression
+tests for the changed functions that lack them, and keeps only tests that
+pass on the pull request head and fail on a mutated copy. A startup team
+gets regression tests for the functions a PR touches without hand-writing
+them, fewer untested changes merged, and less reviewer time spent chasing
+tests.
+
+## Market readiness and install
+
+TestGap runs inside the pull-request workflow a startup already has: add the
+workflow file below and the action runs on every pull request, checks out
+the base and head commits, and comments a sticky report on the pull request.
+No change to the repository's source or test setup is required, and a team
+can install the GitHub Action today. The exact action lines below already
+work in this repository (the same reference and inputs as
+[`examples/testgap.yml`](../examples/testgap.yml)).
+
 ## 1. Add the workflow
 
 Create `.github/workflows/testgap.yml` in your repository:
@@ -27,7 +47,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       # Use the trusted published action, never a copy from the pull request.
-      - uses: gomyway/testgap@v0.1.0
+      - uses: gomyway/testgap@public-main
         with:
           fireworks-api-key: ${{ secrets.FIREWORKS_API_KEY }}
           model: auto
