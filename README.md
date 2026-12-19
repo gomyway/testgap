@@ -8,31 +8,26 @@ the pull request head and fail on a mutated copy.
 
 **Live demo:** [https://testgap-3u7.pages.dev](https://testgap-3u7.pages.dev)
 
-## Who it is for
+## Who it is for and why they adopt it
 
-TestGap is for developers and reviewers who merge pull requests and want to know which changed functions lack tests; see [`docs/business-value.md`](docs/business-value.md) for who adopts it and what they save, and [`docs/adopt.md`](docs/adopt.md) for how a team adopts TestGap in a repository.
+**Who it is for:** teams reviewing TypeScript pull requests — the developers
+and reviewers who approve and merge changes.
 
-## Business value
+**Why they adopt it:** TestGap keeps untested pull-request changes from
+merging: it maps the TypeScript functions a pull request touches, generates
+Vitest regression tests for the changed functions that lack tests, and keeps
+only tests that pass on the pull request head and fail on a mutated copy.
+The team gains regression tests for the functions a PR touches, fewer
+untested changes merged, and less reviewer time spent chasing tests.
+Committed run artifacts show the results on real pull requests:
+[the ky live report](examples/real-diffs/ky-pr-867/live/report.md) and
+[the sandcastle report](examples/real-diffs/sandcastle-pr-1917/report.md).
 
-A startup team adopts TestGap to keep untested pull-request changes from
-merging. For each pull request, TestGap maps the TypeScript functions the
-diff touches, writes Vitest regression tests for the changed functions that
-have no test, runs them on the pull request head, and keeps only the tests
-that pass on head and fail on a mutated copy of the function. The team gains
-regression tests for the functions a PR touches without asking the author
-to write them by hand, fewer untested changes merged, and less reviewer time
-spent chasing tests. A test that survives mutation is evidence it would
-notice broken behaviour, not just that lines ran.
-
-## Market readiness
-
-TestGap fits the pull-request workflow a startup already uses: add the
-GitHub Action to the repository and it runs on each pull request, checks out
-the base and head commits, and comments a single sticky report with the kept
-tests, dropped tests and run details. No change to the repository's source
-or test setup is needed. A team can install the GitHub Action today from the
-published repository using the exact lines in
-[`examples/testgap.yml`](examples/testgap.yml):
+**How to adopt today:** add the GitHub Action to the repository — it runs on
+each pull request and comments a sticky report — with no change to the
+repository's source or test setup. The exact lines below already work in
+this repository (see [`examples/testgap.yml`](examples/testgap.yml) and the
+quickstart in [`docs/adopt.md`](docs/adopt.md)):
 
 ```yaml
 - uses: gomyway/testgap@public-main
@@ -43,22 +38,13 @@ published repository using the exact lines in
 ```
 
 Add `FIREWORKS_API_KEY` as a repository secret; the workflow file references
-it only as a placeholder. The CLI can also be tried without installing
-anything with the command in Quickstart below.
+it only as a placeholder.
 
 ## Quickstart
 
 ```sh
 # try the CLI from GitHub without installing anything
 npx --yes github:gomyway/testgap --help
-```
-
-```yaml
-- uses: gomyway/testgap@public-main
-  with:
-    fireworks-api-key: ${{ secrets.FIREWORKS_API_KEY }}
-    model: auto
-    github-token: ${{ secrets.GITHUB_TOKEN }}
 ```
 
 **The problem:** a pull request changes functions and merges without any test
@@ -68,8 +54,6 @@ gap: it finds the changed functions a pull request left untested, writes
 Vitest tests for them with Fireworks open-weight models, and keeps only the
 tests that pass on the pull request head **and** fail on a mutated copy of the
 function.
-
-## Quick start
 
 ### GitHub Action
 
