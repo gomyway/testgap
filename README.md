@@ -112,6 +112,7 @@ dependencies and run it with `npx` without a global install:
 ```sh
 git clone https://github.com/gomyway/testgap.git
 cd testgap
+export TESTGAP_HOME="$PWD"
 npm install
 npx testgap --help
 ```
@@ -119,17 +120,19 @@ npx testgap --help
 `npm install` installs the dependencies and runs the package's `prepare` step
 (the compiled `dist/` is committed, so the step rebuilds only when it is
 missing); `npx testgap` runs the local CLI from the clone. Keep the clone
-directory around.
+directory around. The clone path is exported as `TESTGAP_HOME`.
 
 Then, from a checkout of the repository you want to analyse, run the CLI
-from your TestGap clone (the Quickstart above clones it into `./testgap`):
+from your TestGap clone (the Quickstart above clones it into `./testgap` and
+exports `TESTGAP_HOME`):
 
 ```sh
-npx --prefix ./testgap testgap run --model auto --base origin/main --head HEAD --format md
+npx --prefix "$TESTGAP_HOME" testgap run --model auto --base HEAD~1 --head HEAD --format md
 ```
 
-Real model runs need a Fireworks API key in the environment: put it in your
-shell and `export FIREWORKS_API_KEY` before running. Nothing is read from a
+The `run` command above is a real model run and needs a Fireworks API key in
+the environment: put it in your shell and `export FIREWORKS_API_KEY` before
+running. Nothing is read from a
 file, and no credential is stored in the repository. `--format md` or
 `--format json` renders a report instead of the line output, and `--out`
 writes it to a path.
