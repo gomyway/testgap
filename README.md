@@ -46,7 +46,7 @@ Requires Node 22 or newer.
 
 ```sh
 # try the CLI from GitHub without installing anything
-npx --yes github:gomyway/testgap --help
+npx --yes --package github:gomyway/testgap testgap --help
 ```
 
 **The problem:** a pull request changes functions and merges without any test
