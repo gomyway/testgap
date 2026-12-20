@@ -127,7 +127,12 @@ from your TestGap clone (the Quickstart above clones it into `./testgap` and
 exports `TESTGAP_HOME`):
 
 ```sh
-npx --prefix "$TESTGAP_HOME" testgap run --model auto --base HEAD~1 --head HEAD --format md
+# requires FIREWORKS_API_KEY; skipped when it is unset
+if [ -n "${FIREWORKS_API_KEY:-}" ]; then
+  npx --prefix "$TESTGAP_HOME" testgap run --model auto --base HEAD~1 --head HEAD --format md
+else
+  echo "skipped: requires FIREWORKS_API_KEY"
+fi
 ```
 
 The `run` command above is a real model run and needs a Fireworks API key in
