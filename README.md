@@ -122,10 +122,10 @@ missing); `npx testgap` runs the local CLI from the clone. Keep the clone
 directory around.
 
 Then, from a checkout of the repository you want to analyse, run the CLI
-from your TestGap clone (substituting the clone's path):
+from your TestGap clone (the Quickstart above clones it into `./testgap`):
 
 ```sh
-npx --prefix /path/to/testgap testgap run --model auto --base origin/main --head HEAD --format md
+npx --prefix ./testgap testgap run --model auto --base origin/main --head HEAD --format md
 ```
 
 Real model runs need a Fireworks API key in the environment: put it in your
